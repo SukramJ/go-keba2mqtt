@@ -16,7 +16,15 @@
   restart.
 - **`<name>/maintenance/set/restart` is refused for 30 s after the bridge
   started** (go-hamqtt's restart latch), so a stream of restart commands
-  restarts a supervised bridge at most once per 30 s.
+  restarts a supervised bridge (`KEBA_SUPERVISED`) at most once per 30 s. The
+  add-on runs unsupervised (`KEBA_SUPERVISED=0`) and is not affected.
+- The snapshot that looks for superseded per-entity configs before the
+  discovery document is published subscribes `<HASS_BASE_TOPIC>/+/+/config`
+  and `<HASS_BASE_TOPIC>/+/+/+/config` instead of `<HASS_BASE_TOPIC>/#`; a
+  broker ACL that granted only `<HASS_BASE_TOPIC>/#` still covers both.
+- A `set` of `{"val":""}` (or a blank string) is now dropped like an empty
+  payload, and the string inside `{"val":"…"}` is trimmed like a plain
+  payload (go-hamqtt 0.42.0).
 - A wallbox write cancelled at shutdown is no longer retried with a
   `coordinator.write_retry` warning: go-modbus 0.3.0 reports it as cancelled
   instead of as an I/O timeout.

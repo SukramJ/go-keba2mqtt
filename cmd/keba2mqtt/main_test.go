@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"sukramj.dev/go-mqtt"
 )
 
 type flakyStarter struct{ failures, calls int }
@@ -73,5 +75,32 @@ func TestHealthcheck(t *testing.T) {
 	write("WEB_ENABLE: true\nWEB_BIND: 127.0.0.1:1\n")
 	if code := runHealthcheck(cfg); code != 1 {
 		t.Fatalf("nothing listening: exit %d", code)
+	}
+}
+
+// TestThePacketSizeHooksReadTheClient pins the two hooks main hands the
+// coordinator: the broker maximum is unknown before a connect, and the
+// document is measured by the client's own encoder on its own protocol
+// version — a 3.1.1 PUBLISH carries no property block, so it is one byte
+// smaller than the 5.0 one.
+func TestThePacketSizeHooksReadTheClient(t *testing.T) {
+	t.Parallel()
+	v5 := mqtt.NewTCPClient(mqtt.TCPConfig{BrokerURL: "tcp://127.0.0.1:1", ClientID: "x"})
+	v311 := mqtt.NewTCPClient(mqtt.TCPConfig{BrokerURL: "tcp://127.0.0.1:1", ClientID: "x", ProtocolVersion: mqtt.ProtocolV311})
+	if _, known := brokerMaxPacketSize(v5)(); known {
+		t.Error("an unconnected client reported a known broker maximum")
+	}
+	const topic = "homeassistant/device/keba_18416854/config"
+	payload := make([]byte, 100)
+	n5, err := clientPublishSize(v5)(topic, payload, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n311, err := clientPublishSize(v311)(topic, payload, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n311 != n5-1 {
+		t.Errorf("3.1.1 measured %d, 5.0 %d; want the client's own encoding (one byte apart)", n311, n5)
 	}
 }

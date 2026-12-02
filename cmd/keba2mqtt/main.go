@@ -216,18 +216,11 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 		NewHARuntime: newHARuntime,
 		StatePlane:   statePlane,
 		Instance:     instance,
-		BrokerMaxPacketSize: func() (uint32, bool) {
-			res, ok := mqttClient.ConnectResult()
-			if !ok {
-				return 0, false
-			}
-			return res.MaximumPacketSize, true
-		},
-		// What the document costs against that limit: the PUBLISH this
-		// client would send, measured by its own encoder.
-		PublishSize: func(topic string, payload []byte, qos byte) (int, error) {
-			return mqttClient.PublishSize(topic, payload, mqtt.QoS(qos))
-		},
+		// The broker's advertised limit, and what the document costs
+		// against it: the PUBLISH this client would send, measured by its
+		// own encoder.
+		BrokerMaxPacketSize: brokerMaxPacketSize(mqttClient),
+		PublishSize:         clientPublishSize(mqttClient),
 	})
 
 	// Registered before Start so the first connect announces too.
@@ -410,4 +403,26 @@ func (d *deferredTransport) Unsubscribe(ctx context.Context, filter string) erro
 		return err
 	}
 	return tr.Unsubscribe(ctx, filter)
+}
+
+// brokerMaxPacketSize is the coordinator's BrokerMaxPacketSize hook over
+// client: the Maximum Packet Size the broker advertised in its CONNACK, and
+// whether a connect has happened yet.
+func brokerMaxPacketSize(client *mqtt.TCPClient) func() (uint32, bool) {
+	return func() (uint32, bool) {
+		res, ok := client.ConnectResult()
+		if !ok {
+			return 0, false
+		}
+		return res.MaximumPacketSize, true
+	}
+}
+
+// clientPublishSize is the coordinator's PublishSize hook over client: the
+// size of the PUBLISH client would send, measured by its own encoder on its
+// own protocol version (mqtt.TCPClient.PublishSize).
+func clientPublishSize(client *mqtt.TCPClient) func(topic string, payload []byte, qos byte) (int, error) {
+	return func(topic string, payload []byte, qos byte) (int, error) {
+		return client.PublishSize(topic, payload, mqtt.QoS(qos))
+	}
 }
