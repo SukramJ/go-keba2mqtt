@@ -84,6 +84,10 @@ export KEBA_SUPERVISED=0
 # --- Home Assistant discovery ---
 KEBA_HASS_ENABLE="$(bashio::config 'hass_enable')"
 export KEBA_HASS_ENABLE
+if bashio::config.has_value 'hass_birth_topic'; then
+  KEBA_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+  export KEBA_HASS_BIRTH_TOPIC
+fi
 if bashio::config.has_value 'device_name'; then
   KEBA_DEVICE_NAME="$(bashio::config 'device_name')"
   export KEBA_DEVICE_NAME

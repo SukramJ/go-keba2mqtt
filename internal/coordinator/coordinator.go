@@ -117,6 +117,9 @@ const DiscoveryQoS = publisher.QoSAtMostOnce
 func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
 		Prefix: cfg.HASSBaseTopic,
+		// HASS_BIRTH_TOPIC; empty means go-hamqtt's homeassistant/status.
+		// The coordinator subscribes Runtime.BirthTopic(), the resolved value.
+		BirthTopic: cfg.HASSBirthTopic,
 		// mqtt-smarthome 2.0: the Last Will writes 0 on `<name>/connected`.
 		Layout: hass.NewLayout(cfg.MQTTTopic),
 		QoS:    DiscoveryQoS,

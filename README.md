@@ -137,6 +137,7 @@ can be overridden by `KEBA_<KEY>`.
 | `MQTT_TOPIC` | `keba` | instance name; one per wallbox |
 | `MQTT_MAINTENANCE` / `MQTT_STATS_INTERVAL` | `true` / `60` | mqtt-smarthome maintenance topics |
 | `HASS_ENABLE`, `HASS_BASE_TOPIC`, `HASS_BIRTH_GRACETIME` | `false`, `homeassistant`, `15` | discovery |
+| `HASS_BIRTH_TOPIC` | `""` (= `homeassistant/status`) | Home Assistant's birth topic; set only if you changed it in HA's MQTT integration (no `+`/`#`) |
 | `DEVICE_NAME` | `""` | device name and entity-id seed |
 | `REFRESH_NOW` / `REFRESH_CONFIG` / `REFRESH_STATIC` | `10` / `60` / `3600` | poll intervals (s) |
 | `RFID_ENABLE` | `false` | publish the RFID card UID |

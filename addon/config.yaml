@@ -90,6 +90,7 @@ schema:
   mqtt_maintenance: bool
   mqtt_stats_interval: int(0,86400)
   hass_enable: bool
+  hass_birth_topic: "str?"
   device_name: "str?"
   rfid_enable: bool
   evcc_enable: bool

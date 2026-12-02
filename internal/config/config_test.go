@@ -171,3 +171,35 @@ func TestLocate(t *testing.T) {
 		t.Fatalf("Locate = %q/%v", p, ok)
 	}
 }
+
+// TestHASSBirthTopic: unset is empty (go-hamqtt's default applies), a value
+// is taken trimmed from the file or the environment, and a wildcard or a
+// NUL is refused naming the key.
+func TestHASSBirthTopic(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		yaml string
+		env  map[string]string
+		want string
+	}{
+		{"unset", "", nil, ""},
+		{"blank", "HASS_BIRTH_TOPIC: \"  \"\n", nil, ""},
+		{"file", "HASS_BIRTH_TOPIC: \" ha/lifecycle \"\n", nil, "ha/lifecycle"},
+		{"environment", "", map[string]string{"KEBA_HASS_BIRTH_TOPIC": "ha/lifecycle"}, "ha/lifecycle"},
+	} {
+		c, err := Load(strings.NewReader(minimumYAML+tc.yaml), fakeEnv{vars: tc.env})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if c.HASSBirthTopic != tc.want {
+			t.Errorf("%s: HASS_BIRTH_TOPIC = %q, want %q", tc.name, c.HASSBirthTopic, tc.want)
+		}
+	}
+	for _, bad := range []string{"homeassistant/#", "ha/+/status", "ha/\x00"} {
+		_, err := Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{"KEBA_HASS_BIRTH_TOPIC": bad}})
+		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
+			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
+		}
+	}
+}

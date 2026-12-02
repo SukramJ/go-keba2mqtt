@@ -80,6 +80,8 @@ func applyDefaults(c *Config, raw map[string]any) {
 		c.MQTTStatsInterval = DefaultMQTTStatsInterval
 	}
 	c.HASSBaseTopic = NormalizeHASSBaseTopic(c.HASSBaseTopic)
+	// No default of its own: empty leaves the birth topic to go-hamqtt.
+	c.HASSBirthTopic = strings.TrimSpace(c.HASSBirthTopic)
 	if !rawHasKey(raw, "HASS_BIRTH_GRACETIME") {
 		c.HASSBirthGracetime = DefaultHASSBirthGracetime
 	}

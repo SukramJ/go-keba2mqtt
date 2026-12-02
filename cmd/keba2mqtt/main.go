@@ -176,6 +176,7 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 				slog.String("from", from.String()), slog.String("to", to.String()))
 		},
 	})
+	resetBreakerOnConnect(mqttLifecycle, breaker)
 	haLink.wire(hagomqtt.Split(breaker, mqttClient))
 
 	// --- state plane: {"val","ts","lc"} status objects, retained, QoS 0 ---
@@ -425,4 +426,18 @@ func clientPublishSize(client *mqtt.TCPClient) func(topic string, payload []byte
 	return func(topic string, payload []byte, qos byte) (int, error) {
 		return client.PublishSize(topic, payload, mqtt.QoS(qos))
 	}
+}
+
+// resetBreakerOnConnect closes the publish circuit breaker on every
+// successful (re)connect, as go-mqtt v1.9.0's Breaker documentation
+// recommends ("Call Breaker.Reset from Lifecycle.OnConnect to close it after
+// a reconnect"): a connection drop fails every QoS 1/2 publish in flight
+// with ErrConnectionLost at once, each counts, and with FailureThreshold or
+// more in flight the circuit is open when the link is back — so the
+// publishes of the reconnect would fail fast with ErrCircuitOpen until a
+// recovery probe happened to succeed. Registered before every other
+// OnConnect callback (they run in registration order), so the
+// announcements of the reconnect already go through a closed circuit.
+func resetBreakerOnConnect(lc *mqtt.Lifecycle, b *mqtt.Breaker) {
+	lc.OnConnect(func(context.Context) { b.Reset() })
 }

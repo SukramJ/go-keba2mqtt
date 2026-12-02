@@ -560,3 +560,22 @@ func TestTheDocumentPreflightMeasuresThePublish(t *testing.T) {
 		t.Error("a document the encoder refused was let through")
 	}
 }
+
+// TestTheBirthSubscriptionFollowsHASSBirthTopic: with HASS_BIRTH_TOPIC set
+// the coordinator subscribes Home Assistant's birth where the operator moved
+// it, read off the real runtime HARuntimeConfig builds — and not the default.
+func TestTheBirthSubscriptionFollowsHASSBirthTopic(t *testing.T) {
+	t.Parallel()
+	f := start(t, "HASS_BIRTH_TOPIC: ha/lifecycle\n")
+	if got := f.c.ha().BirthTopic(); got != "ha/lifecycle" {
+		t.Errorf("the runtime watches %q, want ha/lifecycle", got)
+	}
+	f.broker.mu.Lock()
+	_, configured := f.broker.handlers["ha/lifecycle"]
+	_, dflt := f.broker.handlers[publisher.DefaultBirthTopic]
+	f.broker.mu.Unlock()
+	if !configured || dflt {
+		t.Errorf("birth subscriptions: ha/lifecycle=%v, %s=%v; want only the former",
+			configured, publisher.DefaultBirthTopic, dflt)
+	}
+}
