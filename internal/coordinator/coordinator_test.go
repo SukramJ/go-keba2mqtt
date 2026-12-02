@@ -6,8 +6,10 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -431,4 +433,130 @@ func TestEVCCFirstCommandBeforeFirstPoll(t *testing.T) {
 	f.c.mu.Unlock()
 	f.set("evcc", "maxcurrent", "10")
 	f.waitWrites(t, modbustest.Write{Address: 5004, Value: 10000})
+}
+
+// TestTheBirthTopicIsTheRuntimesWhateverThePrefix: Home Assistant announces
+// its (re)start on homeassistant/status whatever the discovery prefix is
+// (go-hamqtt decision 72), so the coordinator subscribes the topic the
+// runtime itself watches (publisher.Runtime.BirthTopic), not
+// `<HASS_BASE_TOPIC>/status`, which under a non-default prefix is a topic Home
+// Assistant never publishes on.
+func TestTheBirthTopicIsTheRuntimesWhateverThePrefix(t *testing.T) {
+	t.Parallel()
+	f := start(t, "HASS_BASE_TOPIC: custom\n")
+	if got := f.c.hassStatus; got != publisher.DefaultBirthTopic {
+		t.Errorf("hassStatus = %q, want %q", got, publisher.DefaultBirthTopic)
+	}
+	if got := f.c.ha().BirthTopic(); got != f.c.hassStatus {
+		t.Errorf("the coordinator watches %q, the runtime %q", f.c.hassStatus, got)
+	}
+	f.broker.mu.Lock()
+	_, subscribed := f.broker.handlers[publisher.DefaultBirthTopic]
+	_, wrong := f.broker.handlers["custom/status"]
+	f.broker.mu.Unlock()
+	if !subscribed || wrong {
+		t.Errorf("birth subscriptions: %s=%v, custom/status=%v; want only the former",
+			publisher.DefaultBirthTopic, subscribed, wrong)
+	}
+}
+
+// TestTransientWriteErrorsFollowGoModbusClasses pins isTransient against the
+// error classes go-modbus v0.3.0 reports (its err-01): a write the caller
+// cancels mid-transaction matches context.Canceled and is final — no retry
+// and no `write_retry` warn at shutdown, which it used to cost as a bare
+// `i/o timeout`; a device that misses Config.Timeout matches
+// os.ErrDeadlineExceeded only and is retried; ErrNotConnected is retried,
+// because the watchdog reconnects the wallbox.
+func TestTransientWriteErrorsFollowGoModbusClasses(t *testing.T) {
+	t.Parallel()
+	bank := modbustest.NewBank().Set(5000, 0)
+	slow := modbustest.NewServer(t, bank.Handle).WithDelay(500 * time.Millisecond)
+	dial := func(timeout time.Duration) *modbus.Client {
+		cl := modbus.New(modbus.Config{Host: slow.Host(), Port: slow.Port(), UnitID: keba.DefaultUnitID, Timeout: timeout})
+		if err := cl.Connect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cl.Close() })
+		return cl
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	cancelled := dial(5*time.Second).WriteSingleRegister(ctx, 5000, 1)
+	if !errors.Is(cancelled, context.Canceled) {
+		t.Fatalf("a write cancelled mid-transaction returned %v, want context.Canceled", cancelled)
+	}
+	if isTransient(cancelled) {
+		t.Errorf("a cancelled write (%v) is retried", cancelled)
+	}
+
+	timedOut := dial(50*time.Millisecond).WriteSingleRegister(t.Context(), 5000, 1)
+	if !errors.Is(timedOut, os.ErrDeadlineExceeded) || errors.Is(timedOut, context.DeadlineExceeded) {
+		t.Fatalf("a device timeout returned %v, want os.ErrDeadlineExceeded alone", timedOut)
+	}
+	if !isTransient(timedOut) {
+		t.Errorf("a device timeout (%v) is not retried", timedOut)
+	}
+
+	if !isTransient(fmt.Errorf("write: %w", modbus.ErrNotConnected)) {
+		t.Error("ErrNotConnected is not retried; the watchdog's reconnect window is what the retry covers")
+	}
+}
+
+// TestTheDocumentPreflightMeasuresThePublish: the document is checked
+// against the broker's advertised maximum by the PUBLISH it becomes,
+// measured by go-mqtt's encoder (mqtt.TCPClient.PublishSize) instead of
+// payload and topic plus an estimated 64 bytes. A limit of exactly the packet
+// publishes, one byte less does not, and so does payload plus topic alone; a
+// wired PublishSize hook is the measure, asked at the discovery QoS.
+func TestTheDocumentPreflightMeasuresThePublish(t *testing.T) {
+	t.Parallel()
+	bundle := &discovery.Bundle{NodeID: "keba_" + testSerial, Components: map[string]discovery.Component{}}
+	topic := publisher.BundleConfigTopic(config.DefaultHASSBaseTopic, bundle.NodeID)
+	payload, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := v5Measure.PublishSize(topic, payload, mqtt.QoS(discoveryWireQoS))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packet <= len(payload)+len(topic) {
+		t.Fatalf("the measured packet (%d) is not larger than payload and topic (%d)", packet, len(payload)+len(topic))
+	}
+	fits := func(limit int, size func(string, []byte, byte) (int, error)) bool {
+		c := &Coordinator{
+			deps: Deps{
+				BrokerMaxPacketSize: func() (uint32, bool) { return uint32(limit), true }, //nolint:gosec // a test-sized limit
+				PublishSize:         size,
+			},
+			log:         slog.New(slog.DiscardHandler),
+			bundle:      bundle,
+			bundleTopic: topic,
+		}
+		return c.bundleFitsBroker()
+	}
+	for _, tc := range []struct {
+		name  string
+		limit int
+		want  bool
+	}{
+		{"exactly the packet", packet, true},
+		{"one byte short of the packet", packet - 1, false},
+		{"payload and topic alone", len(payload) + len(topic), false},
+	} {
+		if got := fits(tc.limit, nil); got != tc.want {
+			t.Errorf("%s (%d against a %d-byte packet): fits = %v, want %v", tc.name, tc.limit, packet, got, tc.want)
+		}
+	}
+	var asked byte = 0xff
+	if !fits(10, func(_ string, _ []byte, qos byte) (int, error) { asked = qos; return 10, nil }) {
+		t.Error("a document the hook measured at the limit was refused")
+	}
+	if asked != discoveryWireQoS {
+		t.Errorf("measured at QoS %d, want the discovery QoS %d", asked, discoveryWireQoS)
+	}
+	if fits(1<<20, func(string, []byte, byte) (int, error) { return 0, errors.New("refused") }) {
+		t.Error("a document the encoder refused was let through")
+	}
 }

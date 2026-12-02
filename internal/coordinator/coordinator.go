@@ -91,6 +91,12 @@ type Deps struct {
 	// Size, so the discovery document's size is checked before it is
 	// published. Optional.
 	BrokerMaxPacketSize func() (uint32, bool)
+	// PublishSize is the size in bytes of the PUBLISH the client would put
+	// on the wire for a topic, payload and wire QoS:
+	// mqtt.TCPClient.PublishSize, the client's own encoder on its own
+	// protocol version. Optional; nil measures an MQTT 5.0 encoding, which
+	// is never smaller than the 3.1.1 one.
+	PublishSize func(topic string, payload []byte, qos byte) (int, error)
 }
 
 // StateQoS is the delivery guarantee of every state publish (mqtt-smarthome
@@ -204,7 +210,7 @@ func New(d Deps) *Coordinator {
 		raw:        map[uint16]uint32{},
 		written:    map[string]uint16{},
 		writes:     newWriteQueue(32),
-		hassStatus: publisher.BirthTopic(d.Cfg.HASSBaseTopic),
+		hassStatus: rt.BirthTopic(),
 	}
 	c.haRuntime.Store(rt)
 	// The router subscribes and dispatches, never publishes, so it goes
@@ -525,8 +531,15 @@ func (c *Coordinator) bundleFitsBroker() bool {
 		c.discoverySent.Store(true)
 		return false
 	}
-	const publishOverhead = 64
-	size := uint64(len(payload)) + uint64(len(c.bundleTopic)) + publishOverhead
+	size, err := c.bundlePacketSize(payload)
+	if err != nil {
+		// The encoder refused the packet the runtime is about to send, so
+		// the PUBLISH would fail the same way.
+		c.log.Error("coordinator.discovery_bundle_unmeasurable",
+			slog.String("topic", c.bundleTopic), slog.String("err", err.Error()))
+		c.discoverySent.Store(true)
+		return false
+	}
 	if size <= uint64(maxPacket) {
 		return true
 	}
@@ -536,6 +549,42 @@ func (c *Coordinator) bundleFitsBroker() bool {
 		slog.Uint64("broker_maximum", uint64(maxPacket)))
 	c.discoverySent.Store(true)
 	return false
+}
+
+// v5Measure is an MQTT 5.0 client that is never connected: it exists only
+// for its PublishSize, go-mqtt's own encoder run into a byte counter, which
+// needs no connection. It measures the document when [Deps.PublishSize] is
+// not wired; MQTT 5.0 because it is the larger of the two encodings.
+var v5Measure = mqtt.NewTCPClient(mqtt.TCPConfig{Logger: slog.New(slog.DiscardHandler)})
+
+// discoveryWireQoS is [DiscoveryQoS] on the wire, the level the document is
+// published and so measured at.
+var discoveryWireQoS = func() byte {
+	b, ok := DiscoveryQoS.Wire()
+	if !ok {
+		panic("coordinator: DiscoveryQoS is not a wire level")
+	}
+	return b
+}()
+
+// bundlePacketSize is the size of the PUBLISH the discovery document
+// becomes, measured by go-mqtt's encoder rather than estimated, so the
+// preflight and the refusal go-mqtt raises inside the PUBLISH
+// (mqtt.ErrPacketTooLarge) are the same arithmetic.
+func (c *Coordinator) bundlePacketSize(payload []byte) (uint64, error) {
+	var (
+		n   int
+		err error
+	)
+	if c.deps.PublishSize != nil {
+		n, err = c.deps.PublishSize(c.bundleTopic, payload, discoveryWireQoS)
+	} else {
+		n, err = v5Measure.PublishSize(c.bundleTopic, payload, mqtt.QoS(discoveryWireQoS))
+	}
+	if err != nil {
+		return 0, err
+	}
+	return uint64(n), nil //nolint:gosec // a size is never negative
 }
 
 // onBirth handles Home Assistant's birth message: re-send the document,

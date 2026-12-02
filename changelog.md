@@ -1,3 +1,32 @@
+# Unreleased
+
+## What's Changed
+
+### Changed
+- `sukramj.dev/go-hamqtt` 0.41.0 -> 0.42.0.
+- `sukramj.dev/go-mqtt` 1.8.0 -> 1.9.0.
+- `sukramj.dev/go-ha-catalog` 0.4.0 -> 0.5.0 (Home Assistant 2026.11.3).
+- `sukramj.dev/go-modbus` 0.2.0 -> 0.3.0.
+- **Home Assistant's birth message is watched on `homeassistant/status`
+  whatever `HASS_BASE_TOPIC` is.** Home Assistant derives its default birth
+  topic from its default prefix, not from the discovery prefix; under a
+  non-default `HASS_BASE_TOPIC` the bridge used to listen on
+  `<HASS_BASE_TOPIC>/status`, where Home Assistant does not announce itself,
+  and so did not re-send the discovery document after a Home Assistant
+  restart.
+- **`<name>/maintenance/set/restart` is refused for 30 s after the bridge
+  started** (go-hamqtt's restart latch), so a stream of restart commands
+  restarts a supervised bridge at most once per 30 s.
+- A wallbox write cancelled at shutdown is no longer retried with a
+  `coordinator.write_retry` warning: go-modbus 0.3.0 reports it as cancelled
+  instead of as an I/O timeout.
+- A publish refused while the broker link is down no longer counts toward
+  the MQTT circuit breaker (go-mqtt 1.9.0), so an outage alone no longer
+  opens it.
+- The discovery document's size check measures the PUBLISH with go-mqtt's
+  own encoder on the connection's protocol version (`PublishSize`) instead
+  of adding an estimated 64 bytes to the topic and payload.
+
 # Version 0.4.0 (2026-10-27)
 
 ## What's Changed

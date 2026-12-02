@@ -223,6 +223,11 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 			}
 			return res.MaximumPacketSize, true
 		},
+		// What the document costs against that limit: the PUBLISH this
+		// client would send, measured by its own encoder.
+		PublishSize: func(topic string, payload []byte, qos byte) (int, error) {
+			return mqttClient.PublishSize(topic, payload, mqtt.QoS(qos))
+		},
 	})
 
 	// Registered before Start so the first connect announces too.
