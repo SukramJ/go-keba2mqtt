@@ -50,6 +50,9 @@ MQTT_TOPIC: keba # Instance name, the first level of every topic.
 HASS_ENABLE: false # Publish the MQTT discovery document
 HASS_BASE_TOPIC: homeassistant # Home Assistant's discovery prefix
 HASS_BIRTH_GRACETIME: 15 # Seconds to give a starting Home Assistant before discovery
+# HASS_BIRTH_TOPIC: ""       # Set only if you changed the birth topic in Home
+#                            # Assistant's MQTT integration; empty =
+#                            # homeassistant/status (whatever HASS_BASE_TOPIC is).
 # DEVICE_NAME: ""            # Device name and entity_id seed, e.g. "Garage" →
 #                            # sensor.garage_power. Default "KEBA KeContact P40" / "keba".
 

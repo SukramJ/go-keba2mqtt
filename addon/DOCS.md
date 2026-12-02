@@ -37,6 +37,7 @@ add-on's MQTT topics instead (see *evcc* below).
 | `mqtt_maintenance` | bool | `true` | `<name>/maintenance/set/loglevel` and the retained `<name>/maintenance/stats`. The restart command is refused in the add-on; restart the add-on from Home Assistant. |
 | `mqtt_stats_interval` | int | `60` | Seconds between `<name>/maintenance/stats`; `0` = off. |
 | `hass_enable` | bool | `true` | Publish the Home Assistant discovery document. |
+| `hass_birth_topic` | str | `""` | Where Home Assistant announces its restart, so the add-on re-sends discovery. Set it **only** if you changed the birth message topic in Home Assistant's MQTT integration options; empty = `homeassistant/status`. No `+` or `#`. |
 | `device_name` | str | `""` | Device name and entity-id seed: `Garage` → `sensor.garage_power`. Default name "KEBA KeContact P40", seed `keba`. The `unique_id` (`keba_<serial>_<key>`) never changes with it. |
 | `rfid_enable` | bool | `false` | Publish the UID of the RFID card that authorised the session. Personal data, and reading it over Modbus must also be enabled on the wallbox. |
 | `evcc_enable` | bool | `false` | Publish the evcc profile and accept its commands (see below). |

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"sukramj.dev/go-hamqtt/topic"
+	"sukramj.dev/go-mqtt/protocol"
 )
 
 // ValidationError aggregates every problem [Validate] found, so the
@@ -69,6 +70,11 @@ func Validate(c *Config) error {
 
 	// --- HASS ---
 	rangeCheck("HASS_BIRTH_GRACETIME", c.HASSBirthGracetime, 0, 600, " seconds")
+	if c.HASSBirthTopic != "" {
+		if err := protocol.ValidateTopicName(c.HASSBirthTopic); err != nil {
+			add("HASS_BIRTH_TOPIC %q is not a valid MQTT topic name (no + or #): %v", c.HASSBirthTopic, err)
+		}
+	}
 
 	// --- Polling ---
 	rangeCheck("REFRESH_NOW", c.RefreshNow, 1, 3600, " seconds")

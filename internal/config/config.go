@@ -69,8 +69,15 @@ type Config struct {
 	MQTTTLSCA string `yaml:"MQTT_TLS_CA"`
 
 	// --- Home Assistant ---
-	HASSEnable         bool   `yaml:"HASS_ENABLE"`
-	HASSBaseTopic      string `yaml:"HASS_BASE_TOPIC"`
+	HASSEnable    bool   `yaml:"HASS_ENABLE"`
+	HASSBaseTopic string `yaml:"HASS_BASE_TOPIC"`
+	// HASSBirthTopic is where Home Assistant announces its (re)start, for an
+	// operator who changed the birth topic in Home Assistant's MQTT
+	// integration. Empty means go-hamqtt's default, `homeassistant/status`
+	// whatever HASS_BASE_TOPIC is. Passed to publisher.Config.BirthTopic;
+	// the coordinator subscribes the runtime's answer
+	// (publisher.Runtime.BirthTopic), so the two cannot disagree.
+	HASSBirthTopic     string `yaml:"HASS_BIRTH_TOPIC"`
 	HASSBirthGracetime int    `yaml:"HASS_BIRTH_GRACETIME"` // seconds
 	// DeviceName is the Home Assistant device name and the entity_id seed
 	// ("garage" → sensor.garage_power). Empty uses "KEBA KeContact P40"

@@ -176,6 +176,7 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 				slog.String("from", from.String()), slog.String("to", to.String()))
 		},
 	})
+	resetBreakerOnConnect(mqttLifecycle, breaker)
 	haLink.wire(hagomqtt.Split(breaker, mqttClient))
 
 	// --- state plane: {"val","ts","lc"} status objects, retained, QoS 0 ---
@@ -216,13 +217,11 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 		NewHARuntime: newHARuntime,
 		StatePlane:   statePlane,
 		Instance:     instance,
-		BrokerMaxPacketSize: func() (uint32, bool) {
-			res, ok := mqttClient.ConnectResult()
-			if !ok {
-				return 0, false
-			}
-			return res.MaximumPacketSize, true
-		},
+		// The broker's advertised limit, and what the document costs
+		// against it: the PUBLISH this client would send, measured by its
+		// own encoder.
+		BrokerMaxPacketSize: brokerMaxPacketSize(mqttClient),
+		PublishSize:         clientPublishSize(mqttClient),
 	})
 
 	// Registered before Start so the first connect announces too.
@@ -405,4 +404,40 @@ func (d *deferredTransport) Unsubscribe(ctx context.Context, filter string) erro
 		return err
 	}
 	return tr.Unsubscribe(ctx, filter)
+}
+
+// brokerMaxPacketSize is the coordinator's BrokerMaxPacketSize hook over
+// client: the Maximum Packet Size the broker advertised in its CONNACK, and
+// whether a connect has happened yet.
+func brokerMaxPacketSize(client *mqtt.TCPClient) func() (uint32, bool) {
+	return func() (uint32, bool) {
+		res, ok := client.ConnectResult()
+		if !ok {
+			return 0, false
+		}
+		return res.MaximumPacketSize, true
+	}
+}
+
+// clientPublishSize is the coordinator's PublishSize hook over client: the
+// size of the PUBLISH client would send, measured by its own encoder on its
+// own protocol version (mqtt.TCPClient.PublishSize).
+func clientPublishSize(client *mqtt.TCPClient) func(topic string, payload []byte, qos byte) (int, error) {
+	return func(topic string, payload []byte, qos byte) (int, error) {
+		return client.PublishSize(topic, payload, mqtt.QoS(qos))
+	}
+}
+
+// resetBreakerOnConnect closes the publish circuit breaker on every
+// successful (re)connect, as go-mqtt v1.9.0's Breaker documentation
+// recommends ("Call Breaker.Reset from Lifecycle.OnConnect to close it after
+// a reconnect"): a connection drop fails every QoS 1/2 publish in flight
+// with ErrConnectionLost at once, each counts, and with FailureThreshold or
+// more in flight the circuit is open when the link is back — so the
+// publishes of the reconnect would fail fast with ErrCircuitOpen until a
+// recovery probe happened to succeed. Registered before every other
+// OnConnect callback (they run in registration order), so the
+// announcements of the reconnect already go through a closed circuit.
+func resetBreakerOnConnect(lc *mqtt.Lifecycle, b *mqtt.Breaker) {
+	lc.OnConnect(func(context.Context) { b.Reset() })
 }
