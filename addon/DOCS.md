@@ -34,7 +34,7 @@ add-on's MQTT topics instead (see *evcc* below).
 | `mqtt_tls_ca` | str | `""` | PEM CA bundle to verify the broker against, e.g. `/ssl/ca.crt` or `/share/mqtt/ca.crt`. Empty = system roots. |
 | `mqtt_tls_insecure` | bool | `false` | **Dangerous**: do not verify the broker certificate. Prefer `mqtt_tls_ca`; the two cannot be combined. |
 | `mqtt_topic` | str | `keba` | Instance name, the first level of every topic. **Two wallboxes need two add-on instances with two names.** |
-| `mqtt_maintenance` | bool | `true` | `<name>/maintenance/set/loglevel` and the retained `<name>/maintenance/stats`. The restart command is refused in the add-on; restart the add-on from Home Assistant. |
+| `mqtt_maintenance` | bool | `true` | `<name>/maintenance/set/loglevel` and the retained `<name>/maintenance/stats`. The restart command is refused in the add-on; restart the add-on from Home Assistant. `<name>/maintenance/set/report` (any payload) cuts the wallbox's device profile report; the retained `<name>/maintenance/report` carries the head of the newest diagnostic report for a notification. |
 | `mqtt_stats_interval` | int | `60` | Seconds between `<name>/maintenance/stats`; `0` = off. |
 | `hass_enable` | bool | `true` | Publish the Home Assistant discovery document. |
 | `hass_birth_topic` | str | `""` | Where Home Assistant announces its restart, so the add-on re-sends discovery. Set it **only** if you changed the birth message topic in Home Assistant's MQTT integration options; empty = `homeassistant/status`. No `+` or `#`. |

@@ -3,6 +3,11 @@
 ## What's Changed
 
 ### Added
+- **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
+  `<name>/maintenance/set/report` (any payload) cuts the wallbox's device
+  profile without the web UI, and `<name>/maintenance/report` carries the
+  retained head of the newest report (code, who acts, summary) for a Home
+  Assistant notification. Both follow `MQTT_MAINTENANCE`.
 - **Diagnostic reports** (go-bridgeui `diagreport`). Every start, every
   run of failed polls or reconnects (two in a row), every refused or
   failed command, and every enum value the catalog does not map leaves a

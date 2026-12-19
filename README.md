@@ -222,6 +222,8 @@ stay in memory. In a container, mount a volume and set `KEBA_DATA_DIR`.
 | `<name>/status/<serial>/online` | `true` while the wallbox answers |
 | `<name>/connected` | `2` wallbox reachable · `1` broker only · `0` bridge down (Last Will) |
 | `<name>/info`, `<name>/maintenance/…` | instance info, log level, restart, stats |
+| `<name>/maintenance/set/report` | any payload: cuts the wallbox's device profile report in the background, without the web UI |
+| `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `outcome`, `code`, `responsibility`, `summary`, …) — for a Home Assistant notification |
 
 Every status value is a retained `{"val": …, "ts": …, "lc": …}` object;
 `val` is a JSON number, boolean or string. Enumerations carry their English
