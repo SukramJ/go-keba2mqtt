@@ -1,3 +1,53 @@
+# Unreleased
+
+## What's Changed
+
+### Added
+- **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
+  `<name>/maintenance/set/report` (any payload) cuts the wallbox's device
+  profile without the web UI, and `<name>/maintenance/report` carries the
+  retained head of the newest report (code, who acts, summary) for a Home
+  Assistant notification. Both follow `MQTT_MAINTENANCE`.
+- **Diagnostic reports** (go-bridgeui `diagreport`). Every start, every
+  run of failed polls or reconnects (two in a row), every refused or
+  failed command, and every enum value the catalog does not map leaves a
+  report: steps with typed errors (the Modbus exception, the frame check,
+  the broker's reason code), the Modbus requests of that operation from
+  go-modbus 0.4.0's observer (function, unit, register, count, outcome,
+  round trip — never a register value), the target register read back
+  after a failed command, and the debug log of exactly that operation,
+  whatever `DEBUG` says. A diagnosis reads it into a stable code with who
+  acts and what to try (10 codes, e.g. `modbus-unit-mismatch`,
+  `modbus-timeout`, `modbus-exception-illegal-address`, `value-unmapped`;
+  README *Diagnostic reports*). The web UI's new **Diagnostics** section
+  lists them, downloads both variants and opens the issue form prefilled.
+  The passwords are in no variant — and are now masked on the console log
+  too; the public variant hashes the wallbox's address, the serial number,
+  the RFID card, the broker and the accounts. Kept: the newest 20 per kind
+  in `$KEBA_DATA_DIR/diagreports` (add-on `/data/diagreports`), else the
+  XDG state directory.
+- **Unit-id probe**: when the first read of the wallbox gets no answer or
+  one for another unit, the start report names the unit that answers
+  (`MODBUS_UNIT_ID`, 255, 1, 0; one read of the serial number each, through
+  the device's pacing gate with the bridge's own connection closed
+  meanwhile — never a second Modbus client beside the bridge).
+- **Device profile and learn recording**: every register the bridge knows
+  with its value and coverage (mapped, unknown value, left out and why),
+  cut automatically on the first unmapped value; and a recording of every
+  value that changes at the polls while you act, with your notes. New
+  issue form *Device support* (`device_support.yml`, also in German).
+- Bug report form: a *Diagnostic report* field; with the pasted report the
+  debug log and the wallbox values are not needed (AI_POLICY.md updated).
+
+### Changed
+- `github.com/SukramJ/go-bridgeui` 0.4.1 -> 0.5.0.
+- `sukramj.dev/go-modbus` 0.3.1 -> 0.4.0.
+- The coordinator's and the Modbus client's log records carry
+  `subject=wallbox`.
+- A reconnect of the wallbox takes the device's pacing gate.
+- Issue guard pinned to `SukramJ/.github` v1.1.0, which accepts the
+  diagnostic report instead of the two files.
+
 # Version 0.6.0 (2026-12-13)
 
 ## What's Changed

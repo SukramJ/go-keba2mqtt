@@ -8,10 +8,13 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"strconv"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-keba2mqtt/internal/diag"
 	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
 	"github.com/SukramJ/go-keba2mqtt/internal/hass"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
@@ -39,7 +42,14 @@ func (c *Coordinator) pollLoop(ctx context.Context) error {
 		slog.Duration("now", every[keba.GroupNow]),
 		slog.Duration("config", every[keba.GroupConfig]),
 		slog.Duration("static", every[keba.GroupStatic]))
+	configEvery := every[keba.GroupConfig]
 	for {
+		// A learn recording follows the settings too: while one runs, the
+		// config group is read as often as the now group.
+		every[keba.GroupConfig] = configEvery
+		if c.diag.recordings.Load() > 0 {
+			every[keba.GroupConfig] = min(configEvery, every[keba.GroupNow])
+		}
 		for _, g := range keba.Groups {
 			select {
 			case <-ctx.Done():
@@ -76,10 +86,21 @@ func (c *Coordinator) pollGroup(ctx context.Context, g keba.Group) {
 		log.Debug("coordinator.poll_skipped_disconnected")
 		return
 	}
+	done := c.pollAttempt(g)
 	r := c.deps.Device.ReadItems(ctx, c.deps.Catalog.ByGroup(g), c.firmwareRaw())
-	c.logReadErrors(log, r)
+	if ctx.Err() == nil {
+		done(readingErr(r),
+			diagreport.Attr{Key: "group", Value: string(g)},
+			diagreport.Attr{Key: "registers_read", Value: strconv.Itoa(len(r.Raw))},
+			diagreport.Attr{Key: "registers_failed", Value: strconv.Itoa(len(r.Failed))})
+	}
+	unmapped := c.logReadErrors(log, r)
 	c.updateUpstream(ctx)
 	c.apply(ctx, g, r)
+	if unmapped {
+		// After apply, so the profile holds the value.
+		go c.unmappedReport("unmapped")
+	}
 }
 
 func (c *Coordinator) firmwareRaw() uint32 {
@@ -90,8 +111,9 @@ func (c *Coordinator) firmwareRaw() uint32 {
 }
 
 // logReadErrors logs a group's failures: unmapped enum codes once per
-// (item, code), everything else at warn.
-func (c *Coordinator) logReadErrors(log *slog.Logger, r keba.Reading) {
+// (item, code), everything else at warn. It reports whether an unmapped
+// code was new.
+func (c *Coordinator) logReadErrors(log *slog.Logger, r keba.Reading) (newUnmapped bool) {
 	for _, err := range r.Errs {
 		if errors.Is(err, context.Canceled) {
 			continue
@@ -107,17 +129,20 @@ func (c *Coordinator) logReadErrors(log *slog.Logger, r keba.Reading) {
 			}
 			c.mu.Unlock()
 			if !seen {
-				log.Warn("coordinator.unmapped_value", slog.String("err", err.Error()))
+				log.Warn(diag.EventValueUnmapped, slog.String("err", err.Error()))
+				newUnmapped = true
 			}
 			continue
 		}
 		log.Warn("coordinator.read_failed", slog.String("err", err.Error()))
 	}
+	return newUnmapped
 }
 
 // apply caches a reading and publishes every value in it, then the evcc
 // profile values that depend on it.
 func (c *Coordinator) apply(ctx context.Context, g keba.Group, r keba.Reading) {
+	c.noteReading(g, r)
 	if len(r.Values) == 0 {
 		return
 	}
