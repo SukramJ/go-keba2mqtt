@@ -26,8 +26,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"golang.org/x/sync/errgroup"
 
@@ -39,6 +42,7 @@ import (
 
 	"github.com/SukramJ/go-keba2mqtt/internal/config"
 	"github.com/SukramJ/go-keba2mqtt/internal/coordinator"
+	"github.com/SukramJ/go-keba2mqtt/internal/diag"
 	"github.com/SukramJ/go-keba2mqtt/internal/hass"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
 	"github.com/SukramJ/go-keba2mqtt/internal/state"
@@ -66,12 +70,20 @@ func main() {
 
 	// One level variable behind the one handler, so DEBUG and the
 	// `maintenance/set/loglevel` command move the level actually logged at.
+	// It governs the console only: the capture keeps every debug record
+	// for the diagnostic reports, whatever the level. The redactor masks
+	// attributes keyed like secrets and every known secret value (the
+	// passwords) — on the console and in the reports alike.
 	level := &slog.LevelVar{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	redactor := diagreport.NewRedactor()
+	redactor.AddSecretKey(diag.SecretKeys...)
+	console := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(redactor)})
+	capture := diagreport.NewCapture(console, diagreport.CaptureOptions{Redactor: redactor})
+	logger := slog.New(capture)
 	slog.SetDefault(logger)
 	logger.Info("keba2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, logger, level); fatalErr(err) {
+	if err := run(*configPath, logger, level, capture); fatalErr(err) {
 		logger.Error("keba2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -85,11 +97,27 @@ func fatalErr(err error) bool {
 }
 
 // run is the testable entry point.
-func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
+//
+// It keeps diagnostic reports: one for the start, whose steps are the
+// config, the broker and — finished by the coordinator — the wallbox's
+// connection and identity read, and those the coordinator cuts later.
+func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+	var cfgRef atomic.Pointer[config.Config]
+	var firmware atomic.Value
+	firmware.Store("")
+	reports := openReports(logger, capture, &cfgRef, func() string { s, _ := firmware.Load().(string); return s })
+	startup := reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
+	defer func() { startup.Finish(err) }()
+
+	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	step.End(err)
 	if err != nil {
 		return err
 	}
+	cfgRef.Store(cfg)
+	capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+	startup.Identify("config", diag.Identifiers(cfg)...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -97,7 +125,9 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 	// MQTT_TLS_CA stops the daemon with the file named instead of failing
 	// every handshake in the reconnect loop. Verification is only off when
 	// the operator explicitly set MQTT_TLS_INSECURE.
+	step = startup.Step(diag.StepMQTTTLS)
 	tlsConfig, err := cfg.MQTTTLSConfig()
+	step.End(err)
 	if err != nil {
 		return err
 	}
@@ -123,13 +153,37 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 	defer cancel()
 
 	// --- wallbox ---
+	//
+	// The client's records name the wallbox, so its reports find them; its
+	// observer keeps the recent requests (heads only, never register
+	// values) for the reports' messages.
+	wallboxLog := logger.With(slog.String("subject", diag.Subject))
+	traffic := diag.NewTraffic(func(ev modbus.Event) {
+		if ev.Kind != modbus.EventRequest {
+			wallboxLog.Debug(diag.EventModbusObserved, slog.String("event", ev.Kind.String()), slog.Duration("duration", ev.Duration),
+				slog.Any("err", ev.Err))
+		}
+	})
 	device := keba.NewDevice(modbus.New(modbus.Config{
-		Host:    cfg.ModbusIP,
-		Port:    cfg.ModbusPort,
-		UnitID:  cfg.ModbusUnitID,
-		Timeout: cfg.ModbusTimeoutDuration(),
-		Logger:  logger,
+		Host:     cfg.ModbusIP,
+		Port:     cfg.ModbusPort,
+		UnitID:   cfg.ModbusUnitID,
+		Timeout:  cfg.ModbusTimeoutDuration(),
+		Logger:   wallboxLog,
+		Observer: traffic.Observe,
 	}), keba.WithIntervals(cfg.ModbusReadIntervalDuration(), cfg.ModbusWriteIntervalDuration()))
+	// The unit-id probe dials a client of its own per candidate, through
+	// the device's gate and with the bridge's own connection closed
+	// meanwhile (keba.Device.ProbeUnits).
+	probeUnits := func(ctx context.Context) []keba.UnitProbe {
+		dial := func(unit byte) keba.Transport {
+			return modbus.New(modbus.Config{
+				Host: cfg.ModbusIP, Port: cfg.ModbusPort, UnitID: unit,
+				Timeout: cfg.ModbusTimeoutDuration(), Logger: wallboxLog, Observer: traffic.Observe,
+			})
+		}
+		return device.ProbeUnits(ctx, dial, keba.RegSerialNumber, diag.ProbeCandidates(cfg.ModbusUnitID))
+	}
 	catalog := keba.NewCatalog(cfg.RFIDEnable)
 
 	// --- Home Assistant plane ---
@@ -222,11 +276,25 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 		// own encoder.
 		BrokerMaxPacketSize: brokerMaxPacketSize(mqttClient),
 		PublishSize:         clientPublishSize(mqttClient),
+		Reports:             reports,
+		Startup:             startup,
+		Traffic:             traffic,
+		ProbeUnits:          probeUnits,
+		Identifiers:         diag.Identifiers(cfg),
+		Firmware:            func(fw string) { firmware.Store(fw) },
 	})
 
 	// Registered before Start so the first connect announces too.
 	mqttLifecycle.OnConnect(c.PublishOnline)
-	if err := startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger); err != nil {
+	// The broker's first refusal ends the start report (the retries go
+	// on): a broker that never answers leaves a report that says why.
+	step = startup.Step(diag.StepMQTT)
+	err = startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger, func(err error) {
+		step.End(err)
+		startup.Finish(err)
+	})
+	step.End(err)
+	if err != nil {
 		return fmt.Errorf("keba2mqtt: mqtt start: %w", err)
 	}
 	defer func() {
@@ -244,11 +312,13 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar) error {
 		return c.Run(ctx)
 	}
 	webSrv := web.New(web.Config{
-		Bind:     cfg.WebBind,
-		User:     cfg.WebUser,
-		Password: cfg.WebPassword,
-		Language: cfg.Language,
-		Logger:   logger,
+		Bind:       cfg.WebBind,
+		User:       cfg.WebUser,
+		Password:   cfg.WebPassword,
+		Language:   cfg.Language,
+		Logger:     logger,
+		Reports:    reports,
+		Onboarding: c.Onboarding(),
 	}, c)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.Run(gctx) })
@@ -274,7 +344,9 @@ type mqttStarter interface {
 // broker still booting alongside this daemon (power-outage recovery) is
 // not a configuration error. Lifecycle.Start makes one attempt and only
 // reconnects after a first success.
-func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Duration, logger *slog.Logger) error {
+//
+// firstFailure, when set, sees the first failed attempt.
+func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Duration, logger *slog.Logger, firstFailure func(error)) error {
 	for {
 		err := lc.Start(ctx)
 		if err == nil {
@@ -282,6 +354,10 @@ func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Dur
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if firstFailure != nil {
+			firstFailure(err)
+			firstFailure = nil
 		}
 		logger.Warn("keba2mqtt.mqtt_start_retry",
 			slog.String("err", err.Error()),
@@ -440,4 +516,51 @@ func clientPublishSize(client *mqtt.TCPClient) func(topic string, payload []byte
 // announcements of the reconnect already go through a closed circuit.
 func resetBreakerOnConnect(lc *mqtt.Lifecycle, b *mqtt.Breaker) {
 	lc.OnConnect(func(context.Context) { b.Reset() })
+}
+
+// openReports opens the diagnostic report store in diag.Dir; a directory
+// that cannot be created is no reason not to run: the reports then stay in
+// memory.
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], firmware func() string) *diagreport.Store {
+	opts := diagreport.Options{
+		Dir:         diag.Dir(os.Getenv),
+		Bridge:      diag.Bridge(),
+		Capture:     capture,
+		Catalog:     diag.Catalog(),
+		Classifiers: []diagreport.Classifier{diag.Classify},
+		Describe:    diag.Describe,
+		Environment: diag.Environment(cfg.Load, firmware),
+		Logger:      logger,
+	}
+	reports, err := diagreport.Open(opts)
+	if err == nil {
+		return reports
+	}
+	logger.Warn("diagreport.open", slog.String("err", err.Error()),
+		slog.String("note", "diagnostic reports are kept in memory only"))
+	opts.Dir = ""
+	reports, err = diagreport.Open(opts)
+	if err != nil {
+		// Open fails only on its directory; without one it cannot.
+		panic("diagreport: " + err.Error())
+	}
+	return reports
+}
+
+// redactAttr masks a log attribute keyed like a secret and every known
+// secret value in a string attribute, for the console.
+func redactAttr(r *diagreport.Redactor) func([]string, slog.Attr) slog.Attr {
+	return func(_ []string, a slog.Attr) slog.Attr {
+		if r.SecretKey(a.Key) {
+			return slog.String(a.Key, diagreport.Redacted)
+		}
+		if a.Value.Kind() == slog.KindString {
+			if s := a.Value.String(); s != "" {
+				if red := r.Text(s); red != s {
+					return slog.String(a.Key, red)
+				}
+			}
+		}
+		return a
+	}
 }

@@ -29,7 +29,7 @@ func (f *flakyStarter) Start(context.Context) error {
 func TestStartMQTTRetries(t *testing.T) {
 	t.Parallel()
 	s := &flakyStarter{failures: 3}
-	if err := startMQTT(context.Background(), s, time.Millisecond, 2*time.Millisecond, slog.New(slog.DiscardHandler)); err != nil {
+	if err := startMQTT(context.Background(), s, time.Millisecond, 2*time.Millisecond, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatal(err)
 	}
 	if s.calls != 4 {
@@ -41,7 +41,7 @@ func TestStartMQTTStopsOnCancel(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := startMQTT(ctx, &flakyStarter{failures: 100}, time.Hour, time.Hour, slog.New(slog.DiscardHandler))
+	err := startMQTT(ctx, &flakyStarter{failures: 100}, time.Hour, time.Hour, slog.New(slog.DiscardHandler), nil)
 	if !errors.Is(err, context.Canceled) || fatalErr(err) {
 		t.Fatalf("err = %v; a cancelled start must not be fatal", err)
 	}

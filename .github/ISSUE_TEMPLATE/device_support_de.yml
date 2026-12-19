@@ -1,0 +1,75 @@
+name: Geräteunterstützung (Deutsch)
+description: Eine KEBA-Wallbox oder Firmware wird nicht oder nur teilweise unterstützt — ein Wert fehlt, stimmt nicht oder erscheint als „Unknown“.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dieses Formular ist für Wallboxen und Firmware-Stände, die die Bridge noch nicht gut
+        abbildet. Am meisten hilft der **Gerätesteckbrief** aus der Web-Oberfläche der Bridge:
+        Diagnose → „Gerätesteckbrief erstellen“ → „Issue öffnen“. Er ist der Registerauszug der
+        Wallbox: jedes Register, das die Bridge kennt, mit aktuellem Wert und was die Bridge daraus
+        macht — abgebildet, ein Wert, den sie nicht kennt (als „Unknown“), oder ausgelassen und
+        warum — die Arbeitsliste für das Mapping. Die Bridge erstellt ihn selbst, sobald sie zum
+        ersten Mal einen unbekannten Wert sieht.
+
+        Ein **Mitschnitt** ergänzt, wie sich die Wallbox verhält, während Du etwas änderst:
+        Diagnose → „Mitschnitt starten“, dann an der Wallbox, in der KEBA eMobility App oder am
+        Auto handeln und jeden Schritt notieren („Auto eingesteckt“, „Laden per RFID gestartet“)
+        und was die Bridge nicht sehen kann. Die Bridge liest die Wallbox bei jedem Abruf
+        (REFRESH_NOW; die Einstellungen während des Mitschnitts ebenso oft); lass jedem Schritt ein
+        paar Sekunden. Beenden und seinen Issue-Text unten einfügen.
+
+        Beides zeichnet die Bridge selbst auf, ohne Passwörter, Adresse der Wallbox,
+        Seriennummer und RFID-Karte. Sie liest dabei nur Register, die sie schon kennt, und
+        schreibt nichts. Es sind Rohdaten, keine Analyse: bitte keine KI-generierten Analysen oder
+        Mapping-Vorschläge beifügen; siehe
+        [AI_POLICY.md](https://github.com/SukramJ/go-keba2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Wallbox
+      placeholder: "z. B.: KeContact P40 Pro, Firmware 1.2.1"
+      description: Modell und Firmware, wie die Bridge oder die KEBA eMobility App sie anzeigt.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: Was fehlt oder stimmt nicht
+      description: >-
+        In eigenen Worten: welcher Wert fehlt, welcher ist falsch oder „Unknown“, was hast Du
+        erwartet. Wenn Du weißt, wie die KEBA eMobility App oder das Display der Wallbox ihn
+        anzeigt, schreib es dazu.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: Version von go-keba2mqtt
+      placeholder: 0.7.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnosebericht
+      placeholder: Füge hier den Issue-Text des Gerätesteckbriefs ein.
+      description: >-
+        Der Gerätesteckbrief aus Diagnose → „Gerätesteckbrief erstellen“ → „Issue öffnen“ (der
+        Text wird für Dich kopiert) oder „Issue-Text kopieren“, unverändert eingefügt.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Mitschnitt (optional)
+      placeholder: Füge hier den Issue-Text des Mitschnitts ein.
+      description: >-
+        Ein Mitschnitt, während Du etwas geändert hast, unverändert eingefügt. Notiere darin, was
+        Du getan und was Du beobachtet hast.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Weitere Angaben
+      description: Screenshots der KEBA eMobility App, alles Weitere, was hilft.

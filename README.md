@@ -144,6 +144,7 @@ can be overridden by `KEBA_<KEY>`.
 | `EVCC_ENABLE` | `false` | the evcc profile |
 | `FAILSAFE_KEEPALIVE` | `0` | re-write the commanded current every N s |
 | `WEB_ENABLE`, `WEB_BIND`, `WEB_USER`, `WEB_PASSWORD` | `false`, `127.0.0.1:8080` | diagnostic web UI |
+| `DATA_DIR` (env `KEBA_DATA_DIR` only) | XDG state dir | where the diagnostic reports are kept |
 | `LANGUAGE` | `en` | `en` or `de` |
 | `DEBUG` | `false` | verbose logging |
 
@@ -154,6 +155,58 @@ daemon with the file named. `MQTT_TLS_CA` / `MQTT_TLS_INSECURE` without
 `MQTT_TLS_INSECURE`; a configuration that still sets an old key — in the
 file or as `KEBA_MQTT_SSL*` — is refused at start, because silently
 ignoring `MQTT_SSL: true` would fall back to plain TCP.
+
+## Diagnostic reports
+
+Every start, every run of failed polls or reconnects (two in a row), every
+refused or failed command, and every value the catalog does not know
+leaves a **diagnostic report**: the steps with their typed errors (the
+Modbus exception, the frame check, the broker's reason code), the Modbus
+requests of that operation (function, unit, register and count, outcome
+and round trip — never a register value), and the debug log of exactly
+that operation, whatever `DEBUG` is set to. A fixed table of codes reads
+it into a diagnosis with who acts and what to try. The web UI (`WEB_ENABLE`)
+lists the reports under **Diagnostics**; "Open issue" opens the bug form
+prefilled and copies the report for pasting. No variant carries a
+password — they are masked on the console log too; the public one also
+hashes the wallbox's address, its serial number, the RFID card, the
+broker and the accounts.
+
+When the first read of the wallbox fails without an answer, or with an
+answer for another unit, the start report carries a **unit-id probe**:
+the bridge closes its connection, tries `MODBUS_UNIT_ID`, `255`, `1` and
+`0` with one read of the serial-number register each — through the same
+pacing, never beside its own connection — and names the unit that
+answered. At run time it probes only when the wallbox answers for another
+unit.
+
+For a wallbox or firmware with missing or wrong values, **Create device
+profile** lists every register the bridge knows with its current value
+and coverage (mapped, a value it does not know, or left out and why); a
+**learn recording** captures every value that changes at the polls while
+you act, with your notes (the settings are read as often as the live
+values meanwhile). Neither reads a register the catalog does not know,
+nor writes. Both go into the *Device support* issue form.
+
+The newest 20 reports per kind are kept in `$KEBA_DATA_DIR/diagreports`
+(the add-on: `/data/diagreports`), else
+`$XDG_STATE_HOME/keba2mqtt/diagreports` or
+`~/.local/state/keba2mqtt/diagreports`; without a writable directory they
+stay in memory. In a container, mount a volume and set `KEBA_DATA_DIR`.
+
+| Code | Who acts | Meaning |
+| --- | --- | --- |
+| `modbus-unreachable` | network | no TCP connection to the wallbox, or it dropped |
+| `modbus-timeout` | network | the wallbox did not answer in `MODBUS_TIMEOUT` |
+| `modbus-unit-mismatch` | you | the wallbox answers under another unit id (the probe names it) |
+| `modbus-exception-illegal-address` | bridge | the wallbox does not know a register of the catalog (firmware) |
+| `modbus-exception` | wallbox | the wallbox refused a request with another exception |
+| `modbus-bad-response` | wallbox | an answer that does not belong to the request |
+| `value-unmapped` | bridge | a value the catalog does not map (a device profile) |
+| `command-value-invalid` | you | a command's value is outside what the item takes |
+| `command-queue-full` | you | too many commands at once |
+| `wallbox-not-ready` | — | a command before the wallbox's identity was read |
+| `config-invalid`, `command-unroutable`, `mqtt-*`, `device-unsupported`, `internal` | — | shared by all bridges (go-bridgeui) |
 
 ## MQTT topics
 

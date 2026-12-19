@@ -122,6 +122,14 @@ func (s *stubMQTT) raw(topic string) ([]byte, bool) {
 // way the real wallbox reports a new limit.
 func sim(t *testing.T) (*modbustest.Bank, *modbus.Client) {
 	t.Helper()
+	bank := simBank()
+	srv := modbustest.NewServer(t, bank.Handle)
+	cl := modbus.New(modbus.Config{Host: srv.Host(), Port: srv.Port(), UnitID: keba.DefaultUnitID, Timeout: time.Second})
+	return bank, cl
+}
+
+// simBank is the simulated P40's register bank.
+func simBank() *modbustest.Bank {
 	bank := modbustest.NewBank().MaxRead(2)
 	set := func(r *keba.Register, v uint32) { bank.SetUint32(r.Address, v) }
 	for _, it := range keba.NewCatalog(true).Items {
@@ -155,9 +163,7 @@ func sim(t *testing.T) (*modbustest.Bank, *modbus.Client) {
 			set(keba.RegPhaseSwitchState, map[uint16]uint32{0: 1, 1: 3}[v])
 		}
 	})
-	srv := modbustest.NewServer(t, bank.Handle)
-	cl := modbus.New(modbus.Config{Host: srv.Host(), Port: srv.Port(), UnitID: keba.DefaultUnitID, Timeout: time.Second})
-	return bank, cl
+	return bank
 }
 
 type fixture struct {

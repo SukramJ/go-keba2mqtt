@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/SukramJ/go-bridgeui"
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	gomodbus "sukramj.dev/go-modbus"
 
 	"github.com/SukramJ/go-keba2mqtt/internal/coordinator"
@@ -39,6 +40,12 @@ type Config struct {
 	Language string
 	// Logger is optional; nil → slog.Default().
 	Logger *slog.Logger
+	// Reports are the diagnostic reports the dashboard's Diagnostics
+	// section lists; nil hides the section.
+	Reports *diagreport.Store
+	// Onboarding is the wallbox's device actions there (profile, learn
+	// recording); nil hides them.
+	Onboarding bridgeui.Onboarding
 }
 
 // layout is the KEBA page: the live values and the evcc profile while it
@@ -71,6 +78,8 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		Language:     cfg.Language,
 		Layout:       layout,
 		Translations: tr,
+		Reports:      cfg.Reports,
+		Onboarding:   cfg.Onboarding,
 	}, &adapter{b: backend})
 }
 

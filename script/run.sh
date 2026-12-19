@@ -111,6 +111,10 @@ KEBA_WEB_ENABLE="$(bashio::config 'web_enable')"
 export KEBA_WEB_ENABLE
 export KEBA_WEB_BIND="0.0.0.0:8080"
 
+# The diagnostic reports (web UI → Diagnostics) live on the add-on's /data
+# volume, so they survive a restart.
+export KEBA_DATA_DIR="/data"
+
 bashio::log.info "Configuration prepared; MQTT server: ${KEBA_MQTT_SERVER}:${KEBA_MQTT_PORT} (TLS: ${KEBA_MQTT_TLS:-false}), wallbox: ${KEBA_MODBUS_IP}:${KEBA_MODBUS_PORT}"
 
 exec /usr/bin/keba2mqtt

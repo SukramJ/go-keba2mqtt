@@ -33,7 +33,10 @@ import (
 	hagomqtt "sukramj.dev/go-hamqtt/publisher/gomqtt"
 	"sukramj.dev/go-mqtt"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
+
 	"github.com/SukramJ/go-keba2mqtt/internal/config"
+	"github.com/SukramJ/go-keba2mqtt/internal/diag"
 	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
 	"github.com/SukramJ/go-keba2mqtt/internal/hass"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
@@ -97,6 +100,24 @@ type Deps struct {
 	// protocol version. Optional; nil measures an MQTT 5.0 encoding, which
 	// is never smaller than the 3.1.1 one.
 	PublishSize func(topic string, payload []byte, qos byte) (int, error)
+
+	// Reports receives the diagnostic reports of the polls, the
+	// reconnects and the commands; nil records none.
+	Reports *diagreport.Store
+	// Startup is the start report main opened; the coordinator adds the
+	// wallbox's connection and identity read and finishes it. Optional.
+	Startup *diagreport.Recorder
+	// Traffic holds the Modbus client's recent events (its Observer), the
+	// messages of the reports. Optional.
+	Traffic *diag.Traffic
+	// ProbeUnits runs the unit-id probe (keba.Device.ProbeUnits). Optional.
+	ProbeUnits func(ctx context.Context) []keba.UnitProbe
+	// Identifiers are the configuration's identifying values (address,
+	// broker, accounts) every report names for its public variant.
+	Identifiers []string
+	// Firmware, when set, learns the wallbox's firmware once read (the
+	// reports' environment). Optional.
+	Firmware func(string)
 }
 
 // StateQoS is the delivery guarantee of every state publish (mqtt-smarthome
@@ -175,6 +196,9 @@ type Coordinator struct {
 
 	// upstreamUp is the wallbox's reachability as last observed.
 	upstreamUp atomic.Bool
+
+	// diag is the coordinator's part of the diagnostic reports (diag.go).
+	diag diagState
 }
 
 // identity is what the first static read learned.
@@ -206,15 +230,18 @@ func New(d Deps) *Coordinator {
 		panic("coordinator: Deps.NewHARuntime returned nil")
 	}
 	c := &Coordinator{
-		deps:       d,
-		startedAt:  d.Now(),
-		log:        d.Logger,
+		deps:      d,
+		startedAt: d.Now(),
+		// Everything the coordinator logs is about the one wallbox; the
+		// subject lets the diagnostic reports find these records.
+		log:        d.Logger.With(slog.String("subject", diag.Subject)),
 		values:     map[string]any{},
 		raw:        map[uint16]uint32{},
 		written:    map[string]uint16{},
 		writes:     newWriteQueue(32),
 		hassStatus: rt.BirthTopic(),
 	}
+	c.initDiag(&d)
 	c.haRuntime.Store(rt)
 	// The router subscribes and dispatches, never publishes, so it goes
 	// straight to the client rather than through a publish breaker.
@@ -249,7 +276,18 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		slog.Bool("hass", cfg.HASSEnable),
 		slog.Bool("evcc", cfg.EVCCEnable))
 
-	if err := c.retryWithBackoff(ctx, "coordinator.modbus_connect_retry", c.deps.Device.Connect); err != nil {
+	// The first connect and identity read are the start report's last
+	// steps; it ends with the first failure of either, or once the
+	// identity is known.
+	connect := func(ctx context.Context) error {
+		err := c.startupStep(diag.StepConnect, func() error { return c.deps.Device.Connect(ctx) })
+		if err != nil && ctx.Err() == nil {
+			c.finishStartup(err)
+		}
+		return err
+	}
+	if err := c.retryWithBackoff(ctx, "coordinator.modbus_connect_retry", connect); err != nil {
+		c.finishStartup(err)
 		return err
 	}
 	defer func() { _ = c.deps.Device.Close() }()
@@ -262,7 +300,16 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		c.waitForHASSBirth(ctx)
 	}
 	if err := c.waitForStatic(ctx); err != nil {
+		c.finishStartup(err)
 		return err
+	}
+	c.finishStartup(nil)
+	if id := c.ident.Load(); id != nil {
+		if prod := keba.DecodeProduct(id.productCode); !prod.Valid || prod.Family != 4 {
+			// A product the bridge does not know: its profile is the
+			// device-support report (device-unsupported).
+			c.unmappedReport("unknown-model")
+		}
 	}
 	if err := c.checkCommandDisjoint(); err != nil {
 		return err
@@ -398,9 +445,13 @@ var staticRetry = 10 * time.Second
 // waitForStatic blocks until the static group yields a serial number.
 func (c *Coordinator) waitForStatic(ctx context.Context) error {
 	for {
-		err := c.initFromStatic(ctx)
+		err := c.startupStep(diag.StepStatic, func() error { return c.initFromStatic(ctx) })
 		if err == nil {
 			return nil
+		}
+		if ctx.Err() == nil && !c.diag.startupDone.Load() {
+			c.startupProbe(ctx, err)
+			c.finishStartup(err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -435,6 +486,9 @@ func (c *Coordinator) initFromStatic(ctx context.Context) error {
 		id.hwRevision = fmt.Sprint(hw)
 	}
 	c.ident.Store(id)
+	if c.deps.Firmware != nil {
+		c.deps.Firmware(id.firmware)
+	}
 	if c.deps.Store != nil {
 		c.deps.Store.SetStatic(id.serial, id.firmware, id.model, c.deps.Now())
 	}
@@ -712,7 +766,12 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		}
 		c.updateUpstream(ctx)
 		c.log.Warn("coordinator.modbus_reconnect")
-		if err := c.deps.Device.Connect(ctx); err != nil {
+		done := c.diag.attempts.Attempt(diag.Attempt{Step: diag.StepConnect, Quiet: true})
+		err := c.deps.Device.Connect(ctx)
+		if ctx.Err() == nil {
+			done(err)
+		}
+		if err != nil {
 			c.log.Warn("coordinator.modbus_reconnect_failed", slog.String("err", err.Error()))
 		}
 		c.updateUpstream(ctx)
