@@ -88,8 +88,14 @@ func NewDevice(tr Transport, opts ...DeviceOption) *Device {
 	return d
 }
 
-// Connect opens the transport.
-func (d *Device) Connect(ctx context.Context) error { return d.tr.Connect(ctx) }
+// Connect opens the transport. It takes the gate, so a reconnect never
+// runs beside a unit-id probe (ProbeUnits), which closes the transport
+// for its length.
+func (d *Device) Connect(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tr.Connect(ctx)
+}
 
 // Close closes the transport.
 func (d *Device) Close() error { return d.tr.Close() }
@@ -182,6 +188,9 @@ type Reading struct {
 	Raw map[uint16]uint32
 	// Errs collects per-register failures; Values holds what succeeded.
 	Errs []error
+	// Failed maps the address of each register whose read failed to its
+	// error (the diagnostic reports' register excerpt).
+	Failed map[uint16]error
 }
 
 // Err joins the per-register errors.
@@ -192,7 +201,7 @@ func (r Reading) Err() error { return errors.Join(r.Errs...) }
 // A failing register does not stop the others; it is recorded in Errs.
 // Cancellation stops the read and is reported once.
 func (d *Device) ReadItems(ctx context.Context, items []*Item, firmware uint32) Reading {
-	out := Reading{Values: map[string]any{}, Raw: map[uint16]uint32{}}
+	out := Reading{Values: map[string]any{}, Raw: map[uint16]uint32{}, Failed: map[uint16]error{}}
 	failed := map[uint16]bool{}
 	for _, it := range items {
 		if it.Read == nil {
@@ -211,6 +220,7 @@ func (d *Device) ReadItems(ctx context.Context, items []*Item, firmware uint32) 
 					return out
 				}
 				failed[addr] = true
+				out.Failed[addr] = err
 				out.Errs = append(out.Errs, err)
 				continue
 			}
@@ -226,6 +236,55 @@ func (d *Device) ReadItems(ctx context.Context, items []*Item, firmware uint32) 
 			out.Errs = append(out.Errs, err)
 		}
 		out.Values[it.Key] = val
+	}
+	return out
+}
+
+// UnitProbe is the outcome of reading one register under one unit id.
+type UnitProbe struct {
+	Unit     byte
+	Err      error
+	Duration time.Duration
+}
+
+// ProbeUnits finds which Modbus unit ids the wallbox answers to: for each
+// candidate it opens a transport of its own (dial), reads reg once and
+// closes it again. It only reads, one known register.
+//
+// The probe holds the device's gate for its whole length, so nothing else
+// talks to the wallbox meanwhile, and it closes the device's own transport
+// first and reconnects it afterwards: the P40 serves one Modbus client,
+// and the probe must not be a second one beside the bridge. The read
+// interval is kept between the probe's requests as between any others.
+func (d *Device) ProbeUnits(ctx context.Context, dial func(unit byte) Transport, reg *Register, units []byte) []UnitProbe {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_ = d.tr.Close()
+	out := make([]UnitProbe, 0, len(units))
+	for _, u := range units {
+		if ctx.Err() != nil {
+			break
+		}
+		if wait := d.lastReq.Add(d.readInterval).Sub(d.now()); wait > 0 {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+			case <-t.C:
+			}
+		}
+		start := d.now()
+		tr := dial(u)
+		err := tr.Connect(ctx)
+		if err == nil {
+			_, err = tr.ReadHoldingRegisters(ctx, reg.Address, 2)
+		}
+		_ = tr.Close()
+		d.lastReq = d.now()
+		out = append(out, UnitProbe{Unit: u, Err: err, Duration: d.lastReq.Sub(start)})
+	}
+	if ctx.Err() == nil {
+		_ = d.tr.Connect(ctx)
 	}
 	return out
 }

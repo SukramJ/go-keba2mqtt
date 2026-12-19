@@ -1,0 +1,73 @@
+name: Device support
+description: A KEBA wallbox or firmware is not supported, or only partly — a value is missing, wrong or shown as "Unknown".
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for wallboxes and firmware versions the bridge does not map well yet. What
+        helps most is the **device profile** from the bridge's web UI: Diagnostics → "Create
+        device profile" → "Open issue". It is the wallbox's register excerpt: every register the
+        bridge knows with its current value and what the bridge makes of it — mapped, a value it
+        does not know (shown as "Unknown"), or left out and why — the work list for the mapping.
+        The bridge cuts one by itself when it first meets a value it does not know.
+
+        A **learn recording** adds how the wallbox behaves while you change something: Diagnostics
+        → "Start recording", then act on the wallbox, in the KEBA eMobility App or at the car, and
+        note each step ("car plugged in", "charging started by RFID") and what the bridge cannot
+        see. The bridge reads the wallbox at each poll (REFRESH_NOW; the settings as often while
+        the recording runs), so give each step a few seconds. Stop it and paste its issue text
+        below.
+
+        Both are recorded by the bridge itself, with the passwords, the wallbox's address, its
+        serial number and the RFID card removed. It only reads registers it already knows and
+        writes nothing. They are raw data, not an analysis: please do not add AI-generated
+        analyses or proposed mappings; see
+        [AI_POLICY.md](https://github.com/SukramJ/go-keba2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Wallbox
+      placeholder: "e.g.: KeContact P40 Pro, firmware 1.2.1"
+      description: The model and firmware as the bridge or the KEBA eMobility App shows them.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: What is missing or wrong
+      description: >-
+        In your own words: which value is missing, which value is wrong or "Unknown", what you
+        expected. If you know how the KEBA eMobility App or the wallbox's display shows it, say so.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-keba2mqtt version
+      placeholder: 0.7.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnostic report
+      placeholder: Paste the device profile's issue text here.
+      description: >-
+        The device profile from Diagnostics → "Create device profile" → "Open issue" (the text is
+        copied for you) or "Copy issue text", pasted unchanged.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Learn recording (optional)
+      placeholder: Paste the recording's issue text here.
+      description: >-
+        A learn recording while you changed something, pasted unchanged. Note in it what you did
+        and what you observed.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional information
+      description: Screenshots of the KEBA eMobility App, anything else that helps.

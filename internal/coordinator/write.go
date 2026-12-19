@@ -15,6 +15,7 @@ import (
 
 	"sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-keba2mqtt/internal/diag"
 	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
 )
@@ -27,7 +28,7 @@ var (
 	// replaced this one before it ran — the newer one is what runs.
 	ErrWriteSuperseded = errors.New("coordinator: write superseded by a newer command")
 	// ErrNotReady means the wallbox identity is not known yet.
-	ErrNotReady = errors.New("coordinator: not initialised yet")
+	ErrNotReady = diag.Mark(diag.ErrNotReady, errors.New("coordinator: not initialised yet"))
 )
 
 // writeJob is one command for the wallbox.
@@ -40,6 +41,9 @@ type writeJob struct {
 	// desc is the log label ("charging_current=16").
 	desc string
 	run  func(ctx context.Context) error
+	// item is the catalog item the job ends on, for the read-back of a
+	// failed command's report.
+	item *keba.Item
 	// topic/payload are the `set` request as it arrived, for the warn line
 	// a failed request gets (mqtt-smarthome §3.3). Empty for the web UI.
 	topic, payload string
@@ -129,8 +133,9 @@ func (c *Coordinator) enqueue(j *writeJob) {
 		replaced.done(ErrWriteSuperseded)
 	}
 	if dropped != nil {
-		c.log.Warn("coordinator.write_queue_full_dropped_oldest", slog.String("dropped", dropped.desc))
+		c.log.Warn(diag.EventQueueFullDrop, slog.String("dropped", dropped.desc))
 		dropped.done(ErrWriteQueueFull)
+		c.reportRefusal(dropped.topic, dropped.payload, &diag.Refusal{Event: diag.EventQueueFullDrop, Cause: ErrWriteQueueFull})
 	}
 }
 
@@ -149,14 +154,18 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 			}
 			continue
 		}
+		start := c.deps.Now()
 		err := c.runRetrying(ctx, j)
 		j.done(err)
+		if err != nil && ctx.Err() == nil {
+			c.reportCommand(ctx, j, err, start)
+		}
 		if err != nil {
 			attrs := []any{slog.String("command", j.desc), slog.String("err", err.Error())}
 			if j.topic != "" {
 				attrs = append(attrs, slog.String("topic", j.topic), slog.String("payload", j.payload))
 			}
-			c.log.Warn("coordinator.write_failed", attrs...)
+			c.log.Warn(diag.EventWriteFailed, attrs...)
 			continue
 		}
 		c.log.Info("coordinator.write_ok", slog.String("command", j.desc))
@@ -209,8 +218,11 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 	}
 	group, key := cmd.Wildcards[1], cmd.Wildcards[2]
 	if v.Structured() {
-		c.log.Warn("coordinator.set_rejected", slog.String("topic", cmd.Topic),
+		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
 			slog.String("payload", string(cmd.Payload)), slog.String("err", "structured payload, this item takes a plain value"))
+		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{
+			Event: diag.EventSetRejected, Cause: fmt.Errorf("%w: structured payload, this item takes a plain value", keba.ErrValue),
+		})
 		return
 	}
 	var (
@@ -228,8 +240,9 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 		}
 	}
 	if err != nil {
-		c.log.Warn("coordinator.set_rejected", slog.String("topic", cmd.Topic),
+		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
 			slog.String("payload", string(cmd.Payload)), slog.String("err", err.Error()))
+		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{Event: diag.EventSetRejected, Cause: err})
 		return
 	}
 	j.topic, j.payload = cmd.Topic, string(cmd.Payload)
@@ -307,6 +320,7 @@ func (c *Coordinator) itemJob(it *keba.Item, text string, force bool) (*writeJob
 	return &writeJob{
 		target: strconv.Itoa(int(it.Write.Address)),
 		desc:   fmt.Sprintf("%s=%s", it.Key, text),
+		item:   it,
 		run: func(ctx context.Context) error {
 			return c.writeItem(ctx, it, raw, state, force)
 		},
@@ -424,6 +438,7 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 	return &writeJob{
 		target: strconv.Itoa(int(cur.Write.Address)),
 		desc:   fmt.Sprintf("evcc %s=%s", key, text),
+		item:   cur,
 		run: func(ctx context.Context) error {
 			on, amps, err := c.evccTarget(ctx, cur)
 			if err != nil {
@@ -491,6 +506,7 @@ func (c *Coordinator) phasesJob(n int) *writeJob {
 	return &writeJob{
 		target: strconv.Itoa(int(phases.Write.Address)),
 		desc:   fmt.Sprintf("evcc %s=%d", evcc.CmdPhases1p3p, n),
+		item:   phases,
 		run: func(ctx context.Context) error {
 			want, _, err := keba.EncodeOption(phases, evcc.PhaseOption(n))
 			if err != nil {
@@ -541,6 +557,7 @@ func (c *Coordinator) keepaliveEvery(ctx context.Context, every time.Duration) e
 		c.enqueue(&writeJob{
 			target: target,
 			desc:   fmt.Sprintf("keepalive %s=%d mA", cur.Key, raw),
+			item:   cur,
 			run: func(ctx context.Context) error {
 				return c.writeItem(ctx, cur, raw, nil, true)
 			},
