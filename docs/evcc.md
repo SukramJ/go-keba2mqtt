@@ -23,10 +23,10 @@ Home Assistant device page). evcc reads every status value with `jq: .val`.
 
 | Status key | Unit | Meaning |
 | --- | --- | --- |
-| `status` | — | `A` no vehicle · `B` connected · `C` charging · `E` error · `F` wallbox starting up |
+| `status` | — | `A` no vehicle (also while the wallbox starts up) · `B` connected · `C` charging · `E` error |
 | `enabled` | bool | a charging current is set (register 1100 > 0) |
 | `maxcurrent` | A | the current limit the wallbox reports |
-| `phases` | 1 / 3 | phases in use |
+| `phases` | 1 / 3 | phases in use (evcc `getphases`) |
 | `power` | W | active power, positive while charging |
 | `energy` | kWh | total meter reading |
 | `current_l1..l3` | A | phase currents |
@@ -40,6 +40,10 @@ Home Assistant device page). evcc reads every status value with `jq: .val`.
 | `maxcurrentmillis` | float A | as `maxcurrent`, with decimals |
 | `phases1p3p` | `1` / `3` | switches phases; sets the phase switching source to *Modbus TCP* first when needed |
 
+evcc reads `E` as an error on every cycle, so an error on the wallbox
+shows up in evcc. A wallbox that is starting up is reported as `A`, not
+`F`: evcc would treat `F` as an error too, and a wallbox reboot is none.
+
 evcc re-sends its charger state every cycle. The bridge writes only what
 changes: a command that matches what the wallbox already reports costs
 nothing, and commands that arrive faster than the wallbox's 5-second write
@@ -48,7 +52,7 @@ interval are coalesced so that only the latest one is written.
 ## evcc.yaml
 
 Replace `18416854` with your wallbox serial and `keba` with your
-`MQTT_TOPIC` if you changed it.
+`MQTT_TOPIC` if you changed it. Checked against evcc 0.321.
 
 ```yaml
 mqtt:
@@ -78,6 +82,11 @@ chargers:
     phases1p3p:
       source: mqtt
       topic: keba/set/18416854/evcc/phases1p3p
+    getphases:
+      source: mqtt
+      topic: keba/status/18416854/evcc/phases
+      jq: .val
+    tos: true # required by evcc with phases1p3p, see below
     power:
       source: mqtt
       topic: keba/status/18416854/evcc/power
@@ -118,9 +127,16 @@ loadpoints:
     mode: pv
 ```
 
-Leave out `phases1p3p` if your P40 has no phase switching (product feature
-"3/1-phase switching"; the bridge publishes the decoded feature list as the
-`model` value).
+evcc refuses to start with `phases1p3p` unless `tos: true` is set: it no
+longer stops charging around a phase switch and leaves that to the
+charger. The P40 does it itself — the bridge only writes the phase
+switching trigger, as evcc's own `keba-modbus` driver does — so `tos: true`
+is safe here. `getphases` lets evcc read the phases really in use, also
+after a restart of evcc.
+
+Leave out `phases1p3p`, `getphases` and `tos` if your P40 has no phase
+switching (product feature "3/1-phase switching"; the bridge publishes the
+decoded feature list as the `model` value).
 
 ## Freshness and failure
 

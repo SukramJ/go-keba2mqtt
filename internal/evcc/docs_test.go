@@ -19,7 +19,9 @@ import (
 // TestDocsSnippetMatchesTheProfile is the contract the shared profile
 // asks for: every topic the evcc.yaml in docs/evcc.md names is one this
 // bridge publishes (status) or routes (set), every getter reads `.val`,
-// every setter writes a command topic, and every command is documented.
+// every setter writes a command topic, every command is documented, every
+// status key evcc has a getter for is read, and the evcc 0.321 rules for
+// a custom charger hold (tos: true with phases1p3p).
 func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 	t.Parallel()
 	md, err := os.ReadFile("../../docs/evcc.md")
@@ -53,6 +55,7 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 	}
 
 	var setters []string
+	read := map[string]bool{}
 	check := func(field string, src map[string]any) {
 		if src["source"] != "mqtt" {
 			t.Errorf("%s: source %v, want mqtt", field, src["source"])
@@ -63,6 +66,7 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 			if src["jq"] != ".val" {
 				t.Errorf("%s reads %s without jq: .val", field, topic)
 			}
+			read[topic[strings.LastIndex(topic, "/")+1:]] = true
 		case set[topic]:
 			if _, ok := src["jq"]; ok {
 				t.Errorf("%s writes %s with a jq filter", field, topic)
@@ -87,6 +91,21 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 			}
 		}
 	}
+	charger := doc.Chargers[0]
+	if _, ok := charger["phases1p3p"]; ok && charger["tos"] != true {
+		t.Errorf("snippet sets phases1p3p without tos: true; evcc refuses to start")
+	}
+	if src, ok := charger["getphases"].(map[string]any); !ok ||
+		src["topic"] != hass.StateTopic("keba", serial, Group, KeyPhases) {
+		t.Errorf("getphases must read %s, got %v", KeyPhases, charger["getphases"])
+	}
+	for _, k := range StatusKeys() {
+		// evcc's custom charger has no getter for the current limit.
+		if k != KeyMaxCurrent && !read[k] {
+			t.Errorf("snippet does not read the published status %q", k)
+		}
+	}
+
 	slices.Sort(setters)
 	want := slices.Clone(Commands)
 	slices.Sort(want)

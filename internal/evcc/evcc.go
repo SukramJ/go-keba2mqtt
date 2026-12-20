@@ -64,7 +64,6 @@ const (
 	StatusB = "B" // vehicle connected, not charging
 	StatusC = "C" // charging
 	StatusE = "E" // error
-	StatusF = "F" // charging station unavailable
 )
 
 // passthrough maps profile keys to the wallbox items they mirror
@@ -118,7 +117,12 @@ func Derive(values map[string]any, raw map[uint16]uint32) map[string]any {
 }
 
 // Status maps the P40's charging state (register 1000) and cable state
-// (register 1004) onto evcc's A–F.
+// (register 1004) onto evcc's A, B, C and E.
+//
+// evcc reads E and F as an error on every cycle (api.ChargeStatusString).
+// A real error stays E so evcc shows it; a wallbox that is still starting
+// up reports A (no vehicle) instead of F, so a reboot of the wallbox is no
+// error in evcc.
 //
 // The cable state's bit 2 (values 5 and 7, and 7 on cable variants) is
 // "connected to the vehicle"; everything below it is "no vehicle".
@@ -127,7 +131,7 @@ func Status(chargingState, cableState uint32) string {
 	case keba.StateError:
 		return StatusE
 	case keba.StateStartup:
-		return StatusF
+		return StatusA
 	}
 	if cableState&4 == 0 {
 		return StatusA
