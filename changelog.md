@@ -1,3 +1,18 @@
+# Unreleased
+
+## What's Changed
+
+### Fixed
+- **evcc 0.321 starts with the documented `evcc.yaml`**: the charger
+  snippet in `docs/evcc.md` now sets `tos: true`, which evcc requires
+  whenever `phases1p3p` is configured (evcc no longer stops charging
+  around a phase switch; the P40 does that itself). The snippet also reads
+  the phases in use through `getphases`, so evcc knows them after its own
+  restart. The documentation test checks both.
+- **No evcc error while the wallbox starts up**: the evcc status is `A`
+  instead of `F` while the P40 boots. evcc reads `E` and `F` as an error
+  on every cycle; a real wallbox error stays `E`.
+
 # Version 0.7.0 (2026-12-20)
 
 ## What's Changed

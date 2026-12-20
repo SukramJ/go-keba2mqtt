@@ -24,7 +24,8 @@ func TestStatus(t *testing.T) {
 		{keba.StateCharging, 7, StatusC},             // charging
 		{keba.StateInterrupt, 7, StatusB},            // suspended: connected, not charging
 		{keba.StateError, 7, StatusE},                // error wins over cable
-		{keba.StateStartup, 0, StatusF},              // booting
+		{keba.StateStartup, 0, StatusA},              // booting: no error in evcc
+		{keba.StateStartup, 7, StatusA},              // booting with a vehicle plugged
 		{keba.StateCharging, 3 /* cable */, StatusA}, // implausible, no vehicle reported
 	}
 	for _, tc := range cases {

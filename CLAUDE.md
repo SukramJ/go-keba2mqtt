@@ -63,7 +63,7 @@ transport with go-mtec2mqtt through `sukramj.dev/go-modbus`.
 - **Firmware < 1.2.1** reports registers 1036/1502 in Wh instead of 0.1 Wh
   (guide §5). `keba.Decode` takes the raw firmware and corrects it.
 - **Phase switching** (5052) works only when the source (5050) is 3
-  (Modbus TCP); evcc's `phases1p3p` sets the source first.
+  (Modbus TCP); evcc's `phases1p3p` sets the source first (snippet needs `tos: true`).
 
 ## Repository Structure
 
