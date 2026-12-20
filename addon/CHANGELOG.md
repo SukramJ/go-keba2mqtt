@@ -1,8 +1,16 @@
-# Unreleased
+# Version 0.7.0 (2026-12-20)
 
 ## What's Changed
 
 ### Added
+- **"Open issue" prefills more** (go-bridgeui v0.7.0): besides the title
+  and the report, the issue form gets the bridge's version, the
+  installation (bug report) and the model (device support).
+- **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
+  `<name>/maintenance/set/report` (any payload) cuts the wallbox's device
+  profile without the web UI, and `<name>/maintenance/report` carries the
+  retained head of the newest report (code, who acts, summary) for a Home
+  Assistant notification. Both follow `MQTT_MAINTENANCE`.
 - **Diagnostic reports** (go-bridgeui `diagreport`). Every start, every
   run of failed polls or reconnects (two in a row), every refused or
   failed command, and every enum value the catalog does not map leaves a
@@ -35,7 +43,8 @@
   debug log and the wallbox values are not needed (AI_POLICY.md updated).
 
 ### Changed
-- `github.com/SukramJ/go-bridgeui` 0.4.1 -> 0.5.0.
+- `github.com/SukramJ/go-bridgeui` 0.4.1 -> 0.7.0.
+- `sukramj.dev/go-hamqtt` 0.44.0 -> 0.45.0.
 - `sukramj.dev/go-modbus` 0.3.1 -> 0.4.0.
 - The coordinator's and the Modbus client's log records carry
   `subject=wallbox`.
