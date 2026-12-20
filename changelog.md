@@ -1,4 +1,4 @@
-# Unreleased
+# Version 0.7.0 (2026-12-20)
 
 ## What's Changed
 
@@ -43,7 +43,8 @@
   debug log and the wallbox values are not needed (AI_POLICY.md updated).
 
 ### Changed
-- `github.com/SukramJ/go-bridgeui` 0.4.1 -> 0.5.0.
+- `github.com/SukramJ/go-bridgeui` 0.4.1 -> 0.7.0.
+- `sukramj.dev/go-hamqtt` 0.44.0 -> 0.45.0.
 - `sukramj.dev/go-modbus` 0.3.1 -> 0.4.0.
 - The coordinator's and the Modbus client's log records carry
   `subject=wallbox`.
