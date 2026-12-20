@@ -49,7 +49,7 @@ body:
       required: true
     attributes:
       label: Version von go-keba2mqtt
-      placeholder: 0.7.0
+      placeholder: 1.0.0
   - type: textarea
     id: report
     validations:

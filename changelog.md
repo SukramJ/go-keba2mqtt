@@ -1,4 +1,7 @@
-# Unreleased
+# Version 1.0.0 (2026-12-20)
+
+First stable release: the MQTT topics, the evcc profile and the
+configuration options are stable from here on.
 
 ## What's Changed
 
