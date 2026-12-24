@@ -68,8 +68,8 @@ func fileExists(p string) bool {
 
 // Environment is the configuration as a report shows it: its shape and
 // the switches that change behaviour, never a password, an address or a
-// name. cfg nil (no configuration yet) yields nothing but the uptime;
-// firmware is the wallbox's once known.
+// name. Without a configuration (cfg returns nil) it is the uptime and, once
+// known, the wallbox's firmware.
 func Environment(cfg func() *config.Config, firmware func() string) func() []diagreport.Attr {
 	start := time.Now()
 	return func() []diagreport.Attr {

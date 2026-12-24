@@ -108,7 +108,7 @@ export KEBA_LANGUAGE KEBA_DEBUG
 
 # --- Diagnostic web UI / Ingress ---
 # Bind to all interfaces on 8080 so the Supervisor's Ingress proxy can reach
-# the UI. The SPA uses relative URLs, so it works behind the ingress prefix.
+# the UI. The dashboard uses relative URLs, so it works behind the ingress prefix.
 KEBA_WEB_ENABLE="$(bashio::config 'web_enable')"
 export KEBA_WEB_ENABLE
 export KEBA_WEB_BIND="0.0.0.0:8080"

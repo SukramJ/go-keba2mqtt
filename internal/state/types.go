@@ -8,8 +8,9 @@
 //
 // The package is a leaf: it imports only the standard library so both
 // the coordinator and the web server can depend on it without creating
-// an import cycle. The DTO types double as the JSON wire shapes the SPA
-// consumes — keep their `json` tags stable.
+// an import cycle. internal/web translates the types here into the contract
+// of the go-bridgeui dashboard; they are not themselves what the browser
+// receives.
 package state
 
 import "time"
@@ -17,8 +18,7 @@ import "time"
 // Snapshot is the live value view: per-group decoded register values
 // plus the wallbox identity learned from the static group. Values are
 // the processed (human-readable) forms the coordinator also publishes
-// over MQTT, kept as native Go types (numbers, strings, bools) so the
-// SPA can format them itself.
+// over MQTT, kept as native Go types (numbers, strings, bools).
 type Snapshot struct {
 	Serial   string               `json:"serial"`
 	Firmware string               `json:"firmware"`
@@ -59,8 +59,8 @@ type GroupHealth struct {
 	Count      int       `json:"count"`
 }
 
-// RegisterInfo is the catalog metadata the SPA needs to label values and
-// render edit controls for writable registers. Built from the register
+// RegisterInfo is the catalog metadata the dashboard needs to label values
+// and render edit controls for writable registers. Built from the register
 // catalog by the coordinator.
 type RegisterInfo struct {
 	Key        string         `json:"key"`
@@ -96,7 +96,7 @@ type ConfigView struct {
 	EVCCEnable          bool   `json:"evcc_enable"`
 	FailsafeKeepalive   int    `json:"failsafe_keepalive"`
 	Debug               bool   `json:"debug"`
-	// Language is the UI / HA display language ("en"/"de"). The SPA reads
-	// it to pick its translation bundle and locale.
+	// Language is the UI / HA display language ("en"/"de"). The
+	// dashboard picks its translations and locale by it.
 	Language string `json:"language"`
 }

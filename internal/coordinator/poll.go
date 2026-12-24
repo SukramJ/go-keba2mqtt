@@ -25,7 +25,7 @@ import (
 // One loop rather than one goroutine per group, because the groups share
 // a single paced wallbox: three loops would only queue behind the same
 // gate and make the order in which they get through it an accident. Here
-// a due `now` group always goes first, and a group is due again
+// every pass starts with the `now` group, and a group is due again
 // REFRESH_<GROUP> after its previous read STARTED, so a slow read does
 // not push the schedule back.
 func (c *Coordinator) pollLoop(ctx context.Context) error {
@@ -196,7 +196,7 @@ func (c *Coordinator) refresh(ctx context.Context, items ...*keba.Item) {
 		if it.Read == nil {
 			continue
 		}
-		// Every item sharing the register, so e.g. both product items move.
+		// Every item that reads the same register moves with it.
 		for _, other := range c.deps.Catalog.Items {
 			if other.Read != nil && other.Read.Address == it.Read.Address {
 				byGroup[other.Group] = append(byGroup[other.Group], other)

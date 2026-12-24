@@ -21,8 +21,7 @@ updates:
       include: "scope"
     groups:
       # Bundle minor/patch bumps into one PR; majors stay individual so
-      # they get a focused review (see the SPA TypeScript 6 / bits-ui 2
-      # migration as an example of why).
+      # they get a focused review.
       go-minor-patch:
         update-types: ["minor", "patch"]
 

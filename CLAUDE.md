@@ -74,6 +74,7 @@ transport with go-mtec2mqtt through `sukramj.dev/go-modbus`.
 cmd/keba2mqtt/         daemon entry point (composition root)
 cmd/keba-util/         CLI: list / read / raw / write, directly over Modbus
 internal/keba/         catalog (Items, Registers, Options), Decode/Encode, paced Device
+internal/diag/         diagnostic reports: codes, guided steps, classifier, environment
 internal/evcc/         the shared evcc profile: Derive (status A, B, C, E, …), command parsing, docs contract test
 internal/hass/         topic functions (StateTopic, CommandTopic, CommandFilter, ConnectedTopic, OnlineTopic) + discovery document (RenderBundle)
 internal/coordinator/  boot (static read, discovery), poll scheduler, write queue (coalescing, idempotent), evcc commands, keepalive, availability, web backend
@@ -82,10 +83,11 @@ internal/state/        thread-safe live-value cache for the web UI
 internal/web/          go-bridgeui adapter: the coordinator's state as the shared dashboard's contract, page layout + labels (i18n/)
 internal/version/      build info (Version/Commit/BuildDate via ldflags)
 addon/                 Home Assistant add-on (manifest, Dockerfile, DOCS.md, CHANGELOG.md)
+notes/                 fact notes the code relies on
 docs/provenance.md     where facts and files come from
 docs/evcc.md           evcc integration incl. the evcc.yaml snippet (checked by internal/evcc/docs_test.go)
 script/                install.sh (curl|bash installer), run.sh (add-on entrypoint), extract-release-notes.sh, headercheck/ (heads, notices, labels)
-.github/workflows/     ci.yml, codeql.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, dependabot-auto-merge.yml
+.github/workflows/     ci.yml, codeql.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, dependabot-auto-merge.yml, issue-guard.yml
 ```
 
 ## Development Commands
@@ -134,7 +136,7 @@ make setup          # pinned tooling + git hooks
 - **Git hooks**: `make hooks` blocks direct commits on `main`/`master`.
 - **Commit style**: Conventional Commits with a scope (`feat(evcc): …`,
   `fix(keba): …`, `chore(deps): …`).
-- **Release bookkeeping — three files move together.** A version bump
+- **Release bookkeeping — four files move together.** A version bump
   touches `internal/version/version.go` and `addon/config.yaml`, and every
   `changelog.md` entry is mirrored into `addon/CHANGELOG.md` (identical).
 

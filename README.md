@@ -89,7 +89,7 @@ Or mount a config: `-v /path/to/config:/config:ro` with
 
 ### Home Assistant add-on
 
-1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories**, add
+1. **Settings → Apps → Install app → ⋮ → Repositories**, add
    `https://github.com/SukramJ/go-keba2mqtt`.
 2. Install **go-keba2mqtt**, set `modbus_ip` (leave `mqtt_server` empty to
    use the Home Assistant broker) and start it.
@@ -267,6 +267,7 @@ internal/hass/        topic schema + Home Assistant discovery document (go-hamqt
 internal/coordinator/ boot, poll scheduler, write queue, evcc commands, keepalive, availability
 internal/config/      YAML + KEBA_* env + validation
 internal/state/       live value cache for the web UI
+internal/diag/        diagnostic reports: error codes, probes, device profile
 internal/web/         web UI: adapter to the shared go-bridgeui dashboard
 ```
 
@@ -283,7 +284,7 @@ contributions are welcome under the [AI contribution policy](./AI_POLICY.md).
 | Component | Status |
 | --- | --- |
 | Wallbox | KEBA KeContact P40, P40 Pro with Modbus TCP enabled (guide V1.03). Phase switching and the enable register need a later wallbox firmware than the first (see the guide's revision record). |
-| MQTT | MQTT 5.0 (3.1.1 selectable in go-mqtt), plain or TLS |
+| MQTT | MQTT 5.0, plain or TLS |
 | Home Assistant | 2024.11 or newer (device-based discovery) |
 | Go | 1.27+ |
 

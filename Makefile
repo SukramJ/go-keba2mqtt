@@ -47,7 +47,7 @@ RELEASE_TARGETS  ?= linux/amd64 linux/arm64 darwin/arm64
 # I packaging" answer. Override via `make release RELEASE_VERSION=...`
 # for ad-hoc dry runs.
 RELEASE_VERSION  ?= $(shell awk -F'"' '/^[[:space:]]*Version = /{print $$2; exit}' internal/version/version.go)
-RELEASE_PAYLOAD  := config-template.yaml README.md LICENSE changelog.md
+RELEASE_PAYLOAD  := config-template.yaml README.md LICENSE THIRD-PARTY-NOTICES.md changelog.md
 
 .PHONY: help
 help: ## show this help
@@ -65,8 +65,8 @@ help: ## show this help
 # golangci-lint is pinned for the same reason even though CI does not run
 # it yet: `make lint` is the gate developers actually feel.
 #
-# goimports stays on @latest deliberately: it has no gate of its own,
-# gofumpt is the formatting authority.
+# goimports stays on @latest: no gate runs the installed command. `make lint`
+# checks the imports with the goimports built into golangci-lint.
 GOFUMPT_VERSION       ?= v0.12.0
 GOLANGCI_LINT_VERSION ?= v2.14.0
 GOVULNCHECK_VERSION   ?= v1.8.0

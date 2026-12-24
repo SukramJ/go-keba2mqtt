@@ -24,7 +24,7 @@
   "diag.code.wallbox-not-ready": "Wallbox noch nicht gelesen",
   "diag.step.check-command-value": "Prüfe den Wert, den die Automation sendet: die Belege nennen den erlaubten Bereich oder die Optionen.",
   "diag.step.check-wallbox-network": "Prüfe MODBUS_IP und MODBUS_PORT (502), ob die Wallbox Strom hat und von der Bridge aus erreichbar ist, und ihre Netzwerkverbindung.",
-  "diag.step.check-wallbox-state": "Prüfe den Zustand der Wallbox: manche Befehle lehnt sie im Fehlerzustand ab oder wenn ihre Konfiguration sie nicht erlaubt (Phasenumschaltung braucht Modbus TCP als Quelle).",
+  "diag.step.check-wallbox-state": "Prüfe Zustand und Einstellungen der Wallbox (die Phasenumschaltung etwa braucht Modbus TCP als Quelle).",
   "diag.step.enable-modbus-tcp": "Aktiviere die Modbus-TCP-Steuerschnittstelle der Wallbox (ab Werk aus) in der KEBA eMobility App und prüfe dort ihren Port.",
   "diag.step.raise-modbus-timeout": "Erhöhe MODBUS_TIMEOUT, wenn die Wallbox in diesem Netz langsam antwortet.",
   "diag.step.set-modbus-unit-id": "Setze MODBUS_UNIT_ID auf die Unit-ID, die laut Probe antwortet (ab Werk 255; die KEBA eMobility App zeigt und ändert sie).",

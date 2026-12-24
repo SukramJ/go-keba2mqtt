@@ -31,7 +31,8 @@ func failed(kind diagreport.Kind, step string) *diagreport.Report {
 	return &diagreport.Report{Kind: kind, Steps: []diagreport.Step{{Name: step, Result: diagreport.StepFailed}}}
 }
 
-// Each code from the error its signal carries (the fact note's table).
+// Each code from the error its signal carries (the table in
+// notes/diagreport-facts.md).
 func TestClassifyGolden(t *testing.T) {
 	t.Parallel()
 	readErr := func(err error) error { return fmt.Errorf("read 1000 (Charging state): %w", err) }

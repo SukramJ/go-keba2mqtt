@@ -32,10 +32,10 @@ const (
 	DefaultLanguage = "en"
 )
 
-// rawHasKey reports whether raw contains key, compared case-
-// insensitively: yaml.v3 binds struct fields case-insensitively, so a
-// presence check must too, or an explicit lower-case `refresh_now: 0`
-// would be mistaken for an absent key and overwritten by the default.
+// rawHasKey reports whether raw contains key in any case. Only the
+// upper-case spelling reaches the [Config]: yaml.v3 compares a key with the
+// yaml tag exactly. A key written in lower case therefore counts as set
+// here and gets no default, while its field keeps the zero value.
 func rawHasKey(raw map[string]any, key string) bool {
 	for k := range raw {
 		if strings.EqualFold(k, key) {
@@ -106,9 +106,9 @@ func applyDefaults(c *Config, raw map[string]any) {
 // discovery prefix and applies [DefaultHASSBaseTopic] to an empty value.
 //
 // The prefix is a PREFIX: every consumer appends "/<something>", and a
-// value written "homeassistant/" would otherwise subscribe the birth on
-// "homeassistant//status" — an empty topic level is legal and distinct,
-// so Home Assistant's birth would never be seen.
+// value written "homeassistant/" would otherwise put the discovery document
+// below "homeassistant//device/". An empty topic level is legal and
+// distinct, so Home Assistant would never see it.
 func NormalizeHASSBaseTopic(s string) string {
 	s = strings.TrimRight(s, "/")
 	if s == "" {

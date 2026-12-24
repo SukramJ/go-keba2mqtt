@@ -71,7 +71,7 @@ var (
 	setUnit       = diagreport.Guide{ID: GuideSetUnitID, Text: "Set MODBUS_UNIT_ID to the unit id the probe found answering (the P40's factory setting is 255; the KEBA eMobility App shows and changes it)."}
 	raiseTimeout  = diagreport.Guide{ID: GuideRaiseTimeout, Text: "Raise MODBUS_TIMEOUT if the wallbox answers slowly on this network."}
 	firmware      = diagreport.Guide{ID: GuideUpdateFirmware, Text: "Update the wallbox's firmware: older firmware lacks registers of the Modbus guide V1.03."}
-	wallboxState  = diagreport.Guide{ID: GuideWallboxState, Text: "Check the wallbox's state: some commands are refused while it is in an error state or its configuration does not allow them (phase switching needs Modbus TCP as its source)."}
+	wallboxState  = diagreport.Guide{ID: GuideWallboxState, Text: "Check the wallbox's state and settings (phase switching, for example, needs Modbus TCP as its source)."}
 	waitReconnect = diagreport.Guide{ID: GuideWaitReconnect, Text: "Wait: the bridge reconnects on its own; a wallbox that is rebooting or updating answers again by itself."}
 	commandValue  = diagreport.Guide{ID: GuideCommandValue, Text: "Check the value the automation sends: the evidence names the accepted range or options."}
 	slowDown      = diagreport.Guide{ID: GuideSlowAutomation, Text: "Check automations that send many commands at once; the wallbox takes one write every 5 s."}
