@@ -5,7 +5,8 @@
 #
 # Reads the add-on options (/data/options.json) via bashio, maps them onto
 # the daemon's KEBA_* environment variables, wires up Ingress, and exec's
-# the binary so it becomes PID 1 and receives signals directly. The add-on
+# the binary in place of this script; the init of the base image
+# (s6-overlay) stays PID 1. The add-on
 # ships no config file — every setting is supplied through KEBA_* env
 # (the daemon falls back to env-only when no config.yaml is found).
 #

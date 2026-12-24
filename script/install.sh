@@ -105,9 +105,8 @@ prompt_yn() {
 
 # --- version resolution -----------------------------------------------------
 #
-# GitHub release tags for this project carry a leading 'v' (v1.8.0, …); a
-# handful of early releases (e.g. 1.0.0) predate that convention and were
-# tagged bare. Release asset filenames, by contrast, never carry the 'v'
+# GitHub release tags for this project carry a leading 'v' (v1.8.0, …).
+# Release asset filenames never carry the 'v'
 # (go-keba2mqtt-1.8.0-linux-amd64.tar.gz). So the tag (used in the download
 # URL) and the version (used in the asset filename) are two different
 # strings and are tracked separately from here on: TAG and VERSION.
@@ -132,8 +131,8 @@ if [ -z "$VERSION" ]; then
 	ok "latest is ${BOLD}${VERSION}${RESET} (tag ${TAG})"
 else
 	# Manually pinned version: accept either "1.2.3" or "v1.2.3" on the
-	# command line. Try the 'v'-prefixed tag first (current convention);
-	# fall back to the bare tag below on a clean 404 for pre-'v' releases.
+	# command line. Try the 'v'-prefixed tag first; fall back
+	# to the bare tag below on a clean 404.
 	VERSION="${VERSION#v}"
 	TAG="v${VERSION}"
 	ok "installing requested version ${BOLD}${VERSION}${RESET}"

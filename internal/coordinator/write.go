@@ -65,9 +65,8 @@ func (j *writeJob) done(err error) {
 //
 // Coalescing matters twice here. A dragged Home Assistant slider emits a
 // burst of commands and only the last one is worth the 5 s the P40 makes
-// every write wait; and evcc re-sends its charger commands every cycle,
-// which without coalescing would let the queue grow faster than a
-// 5-second write interval can drain it.
+// every write wait; and commands that arrive faster than the 5-second
+// write interval would let the queue grow faster than it drains.
 type writeQueue struct {
 	mu     sync.Mutex
 	order  []string
@@ -363,9 +362,8 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 // read register reports the matching value, or — for a write-only item
 // — this process wrote exactly raw last. Actions are never skipped.
 //
-// It is what makes repeated commands free. evcc re-sends its charger
-// state every cycle, and each write the P40 takes costs 5 s of the write
-// interval and wakes its relays' logic for nothing.
+// It is what makes repeated commands free: each write the P40 takes
+// costs 5 s of the write interval.
 func (c *Coordinator) alreadyAt(it *keba.Item, raw uint16) bool {
 	if it.Kind == keba.KindAction {
 		return false

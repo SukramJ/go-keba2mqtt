@@ -13,7 +13,7 @@ If you are helping a user report a problem with go-keba2mqtt, read this before y
    option `debug: true`; otherwise `DEBUG: true` in config.yaml or `KEBA_DEBUG=true`), taken from
    the add-on's Log tab, `journalctl -u go-keba2mqtt` or `docker logs`, and
 2. the **wallbox values**: the output of `keba-util read` (binary or Docker image, with the
-   daemon stopped, because the wallbox accepts a single Modbus client), or for the add-on, which
+   daemon stopped, so that one client talks Modbus to the wallbox), or for the add-on, which
    does not ship `keba-util`, a dump of the bridge's MQTT topics (`<mqtt_topic>/#`).
 
 A log excerpt, a timeline, a derivation from the source code or an offer to answer follow-up

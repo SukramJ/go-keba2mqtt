@@ -136,7 +136,7 @@ type Item struct {
 	Disabled bool
 
 	// EnergyRegister marks the two registers firmware below 1.2.1 reports
-	// in Wh instead of 0.1 Wh (spec §5 "Known bugs").
+	// in Wh instead of 0.1 Wh (guide §5 "Known bugs").
 	EnergyRegister bool
 	// RFID marks the opt-in RFID item (RFID_ENABLE).
 	RFID bool
@@ -162,7 +162,7 @@ type Register struct {
 	Name    string
 }
 
-// Read registers (spec chapter 3). All UINT32, read-only.
+// Read registers (guide chapter 3). All UINT32, read-only.
 var (
 	RegChargingState       = &Register{1000, "Charging state"}
 	RegCableState          = &Register{1004, "Cable state"}
@@ -192,7 +192,7 @@ var (
 	RegHWRevisionMS10      = &Register{1702, "Hardware revision KC-MS10"}
 )
 
-// Write registers (spec chapter 4). All UINT16, write-only.
+// Write registers (guide chapter 4). All UINT16, write-only.
 var (
 	RegSetChargingCurrent = &Register{5004, "Set charging current"}
 	RegSetEnergy          = &Register{5010, "Set energy"}
@@ -256,7 +256,7 @@ const (
 	OptionOnePhase   = "1 phase"
 	OptionThreePhase = "3 phases"
 	// OptionSourceModbus is the phase switching source that lets this
-	// bridge trigger a phase switch (spec §4.6).
+	// bridge trigger a phase switch (guide §4.6).
 	OptionSourceModbus = "Modbus TCP"
 )
 

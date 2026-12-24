@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-// Spec §2 "Available functions": the P40 answers one register per
-// request, at most two words, and expects at least 0.5 s between reads
-// and 5 s between writes.
+// The P40 answers one register per request, at most two words, and wants
+// 0.5 s between reads and 5 s between writes (guide §2, "Available
+// functions").
 const (
 	DefaultReadInterval  = 500 * time.Millisecond
 	DefaultWriteInterval = 5 * time.Second
-	// DefaultUnitID is the P40's factory unit id (spec §2).
+	// DefaultUnitID is the P40's factory unit id (guide §2).
 	DefaultUnitID = 255
 )
 
@@ -33,7 +33,7 @@ type Transport interface {
 
 // Device is a KEBA P40 behind a paced Modbus-TCP transport.
 //
-// Every request goes through one gate that enforces the spec's request
+// Every request goes through one gate that enforces the guide's request
 // intervals for every caller at once — the poll loop, the write worker
 // and the web UI share one wallbox, and pacing them separately would
 // let two of them together exceed what the device tolerates. A write
@@ -253,8 +253,8 @@ type UnitProbe struct {
 //
 // The probe holds the device's gate for its whole length, so nothing else
 // talks to the wallbox meanwhile, and it closes the device's own transport
-// first and reconnects it afterwards: the P40 serves one Modbus client,
-// and the probe must not be a second one beside the bridge. The read
+// first and reconnects it afterwards: the probe must not be a
+// second Modbus client beside the bridge. The read
 // interval is kept between the probe's requests as between any others.
 func (d *Device) ProbeUnits(ctx context.Context, dial func(unit byte) Transport, reg *Register, units []byte) []UnitProbe {
 	d.mu.Lock()

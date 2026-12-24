@@ -12,9 +12,9 @@ import (
 // Store is the thread-safe live cache the coordinator writes to and the
 // web layer reads from. The zero value is unusable — call [New].
 //
-// Writes happen on the poll goroutines (one per group); reads happen on
+// Writes happen on the poll loop and the write worker; reads happen on
 // HTTP handler goroutines. A single RWMutex guards everything; the data
-// volume is tiny (a few hundred values) so contention is a non-issue.
+// volume is tiny (some thirty values) so contention is a non-issue.
 type Store struct {
 	mu       sync.RWMutex
 	serial   string
@@ -25,7 +25,7 @@ type Store struct {
 	// subs holds one buffered channel per active SSE subscriber. A
 	// change coalesces into a single pending wakeup per subscriber
 	// (buffer of 1 + non-blocking send), so a burst of group updates
-	// never blocks a poll goroutine on a slow client.
+	// never blocks the poll loop on a slow client.
 	subs map[chan struct{}]struct{}
 }
 
@@ -41,7 +41,7 @@ func New() *Store {
 // polling group and wakes every subscriber. values is copied
 // defensively so the caller may keep mutating its map.
 //
-// Merge, not replace: a partial read (a cluster that timed out, a
+// Merge, not replace: a partial read (a register that timed out, a
 // reconnect window) returns only some of the group's registers, and
 // replacing the whole group with that subset made the missing registers
 // vanish from the web UI while UpdatedAt still claimed a fresh cycle —

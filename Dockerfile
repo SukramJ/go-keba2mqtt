@@ -7,8 +7,8 @@
 # carrying no shell, no package manager and no userland to attack.
 #
 # The register catalog is compiled in (internal/keba) and the optional
-# web UI's static assets are go:embed-ed, so the image carries the binary
-# and the annotated config template and nothing else.
+# web UI's static assets are go:embed-ed, so the image carries the two
+# binaries and the annotated config template and nothing else.
 
 # ---------- Stage 1: build ----------
 FROM golang:1.27.5-alpine AS builder

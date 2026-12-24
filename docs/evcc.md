@@ -5,7 +5,7 @@ go-keba2mqtt, [go-mtec2mqtt](https://github.com/SukramJ/go-mtec2mqtt) and
 [go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt) implement
 identically, so an `evcc.yaml` reads the same for every device. evcc drives
 the wallbox as a `custom` charger over MQTT, and the bridge remains the
-wallbox's only Modbus client — the P40 is meant to have exactly one.
+wallbox's only Modbus client, so the P40's request intervals hold.
 
 Enable it with `EVCC_ENABLE: true` (env `KEBA_EVCC_ENABLE`, add-on option
 `evcc_enable`).
@@ -44,10 +44,10 @@ evcc reads `E` as an error on every cycle, so an error on the wallbox
 shows up in evcc. A wallbox that is starting up is reported as `A`, not
 `F`: evcc would treat `F` as an error too, and a wallbox reboot is none.
 
-evcc re-sends its charger state every cycle. The bridge writes only what
-changes: a command that matches what the wallbox already reports costs
-nothing, and commands that arrive faster than the wallbox's 5-second write
-interval are coalesced so that only the latest one is written.
+The bridge writes only what changes: a command that matches what the wallbox
+already reports costs nothing, and commands that arrive faster than the
+wallbox's 5-second write interval are coalesced so that only the latest one
+is written.
 
 ## evcc.yaml
 
@@ -128,11 +128,11 @@ loadpoints:
 ```
 
 evcc refuses to start with `phases1p3p` unless `tos: true` is set: it no
-longer stops charging around a phase switch and leaves that to the
-charger. The P40 does it itself — the bridge only writes the phase
-switching trigger, as evcc's own `keba-modbus` driver does — so `tos: true`
-is safe here. `getphases` lets evcc read the phases really in use, also
-after a restart of evcc.
+longer stops charging around a phase switch and leaves that to the charger.
+The P40 does it itself: a phase switch during a charging session suspends
+it, switches and lets it continue (KEBA guide V1.03 §4.6), so `tos: true` is
+safe here. `getphases` lets evcc read the phases really in use, also after a
+restart of evcc.
 
 Leave out `phases1p3p`, `getphases` and `tos` if your P40 has no phase
 switching (product feature "3/1-phase switching"; the bridge publishes the

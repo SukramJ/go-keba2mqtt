@@ -10,3 +10,4 @@ script/headercheck/*.tsv	-	a list a check reads
 .dockerignore	-	a list of patterns
 .claude/	-	configuration of a tool
 *.png	-	an image, made for this project
+internal/web/i18n/*.json	-	JSON has no comments: the labels of the web page

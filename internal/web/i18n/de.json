@@ -28,7 +28,7 @@
   "diag.step.enable-modbus-tcp": "Aktiviere die Modbus-TCP-Steuerschnittstelle der Wallbox (ab Werk aus) in der KEBA eMobility App und prüfe dort ihren Port.",
   "diag.step.raise-modbus-timeout": "Erhöhe MODBUS_TIMEOUT, wenn die Wallbox in diesem Netz langsam antwortet.",
   "diag.step.set-modbus-unit-id": "Setze MODBUS_UNIT_ID auf die Unit-ID, die laut Probe antwortet (ab Werk 255; die KEBA eMobility App zeigt und ändert sie).",
-  "diag.step.single-modbus-client": "Die Wallbox bedient einen Modbus-Client: beende andere Energiemanager oder Werkzeuge, die per Modbus mit ihr sprechen, und binde sie stattdessen über MQTT an.",
+  "diag.step.single-modbus-client": "Bleib bei einem Modbus-Client: beende andere Energiemanager oder Werkzeuge, die per Modbus mit der Wallbox sprechen, und binde sie stattdessen über MQTT an.",
   "diag.step.slow-automation": "Prüfe Automationen, die viele Befehle auf einmal senden; die Wallbox nimmt höchstens alle 5 s einen Schreibbefehl an.",
   "diag.step.update-wallbox-firmware": "Aktualisiere die Firmware der Wallbox: ältere Firmware kennt Register des Modbus-Leitfadens V1.03 nicht.",
   "diag.step.wait-reconnect": "Warte: Die Bridge verbindet sich von selbst neu; eine Wallbox, die neu startet oder aktualisiert, antwortet von selbst wieder.",

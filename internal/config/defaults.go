@@ -10,8 +10,8 @@ const (
 	DefaultModbusPort          = 502
 	DefaultModbusUnitID        = 255
 	DefaultModbusTimeout       = 5
-	DefaultModbusReadInterval  = 500 // ms, spec §2
-	DefaultModbusWriteInterval = 5   // s, spec §2
+	DefaultModbusReadInterval  = 500 // ms, guide §2
+	DefaultModbusWriteInterval = 5   // s, guide §2
 
 	DefaultMQTTPort = 1883
 	// DefaultMQTTTopic is the instance name when MQTT_TOPIC is unset.

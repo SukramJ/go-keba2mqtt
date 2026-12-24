@@ -4,8 +4,8 @@
 // Command keba-util talks to a KEBA KeContact P40 over Modbus TCP
 // directly, without MQTT: list the catalog, read items or raw registers,
 // write an item. It honours the same request intervals as the daemon,
-// but does not coordinate with a running daemon — stop it first, the P40
-// is meant to have one Modbus client.
+// but does not coordinate with a running daemon — stop it first, or
+// the two together exceed the intervals.
 //
 //	keba-util [flags] list
 //	keba-util [flags] read [key|group ...]      (default: every item)

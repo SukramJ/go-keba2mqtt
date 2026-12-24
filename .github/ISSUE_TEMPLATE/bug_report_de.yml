@@ -110,7 +110,7 @@ body:
       placeholder: Datei per Drag-and-Drop hierher ziehen.
       description: >-
         **Als Datei** anhängen: entweder die Ausgabe von `keba-util read` (Binary oder
-        Docker-Image; vorher den Daemon stoppen, die Wallbox akzeptiert nur einen Modbus-Client)
+        Docker-Image; vorher den Daemon stoppen, damit nur ein Client mit der Wallbox spricht)
         oder beim Add-on einen Abzug der MQTT-Topics der Bridge, z. B.
         `mosquitto_sub -h <broker> -u <user> -P <passwort> -v -t 'keba/#' -W 10 > keba-topics.txt`
         (`keba` durch Deinen `mqtt_topic` ersetzen).

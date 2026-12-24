@@ -34,10 +34,10 @@ type Config struct {
 	// ModbusTimeout bounds one request/response round-trip, in seconds.
 	ModbusTimeout int `yaml:"MODBUS_TIMEOUT"`
 	// ModbusReadInterval is the minimum spacing between two requests, in
-	// milliseconds. The P40 asks for 500 (spec §2).
+	// milliseconds. The P40 asks for 500 (guide §2).
 	ModbusReadInterval int `yaml:"MODBUS_READ_INTERVAL"`
 	// ModbusWriteInterval is the minimum spacing between two writes, in
-	// seconds. The P40 asks for 5 (spec §2).
+	// seconds. The P40 asks for 5 (guide §2).
 	ModbusWriteInterval int `yaml:"MODBUS_WRITE_INTERVAL"`
 
 	// --- MQTT ---

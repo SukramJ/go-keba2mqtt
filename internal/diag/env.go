@@ -138,8 +138,8 @@ func nonEmpty(ids []string) []string {
 }
 
 // ProbeCandidates are the unit ids the probe tries, the configured one
-// first: the P40's factory setting 255, then 1 and 0, the values other
-// tools and gateways default to (KEBA guide §2: range 0–255).
+// first: the P40's factory setting 255, then 1 and 0 (KEBA guide §2:
+// range 0–255).
 func ProbeCandidates(configured byte) []byte {
 	out := []byte{configured}
 	for _, u := range []byte{keba.DefaultUnitID, 1, 0} {
