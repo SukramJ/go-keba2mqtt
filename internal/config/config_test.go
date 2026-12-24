@@ -105,6 +105,39 @@ func TestExplicitZeroIsValidatedNotDefaulted(t *testing.T) {
 	}
 }
 
+// yaml.v3 compares a key with the yaml tag exactly, so a key in lower case
+// has to be turned into the documented spelling before the values are read.
+func TestLowerCaseKeysAreBound(t *testing.T) {
+	t.Parallel()
+	yaml := minimumYAML + "evcc_enable: true\nrefresh_now: 20\nModbus_Port: 1502\nmqtt_topic: garage\n"
+	c, err := Load(strings.NewReader(yaml), fakeEnv{vars: map[string]string{"KEBA_rfid_enable": "true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.EVCCEnable || c.RefreshNow != 20 || c.ModbusPort != 1502 || c.MQTTTopic != "garage" || !c.RFIDEnable {
+		t.Errorf("lower-case keys dropped: evcc=%v refresh_now=%d port=%d topic=%q rfid=%v",
+			c.EVCCEnable, c.RefreshNow, c.ModbusPort, c.MQTTTopic, c.RFIDEnable)
+	}
+}
+
+// Of two spellings of one key neither can be preferred.
+func TestKeyInTwoSpellingsIsRefused(t *testing.T) {
+	t.Parallel()
+	_, err := Load(strings.NewReader(minimumYAML+"refresh_now: 20\nREFRESH_NOW: 30\n"), nil)
+	if _, ok := errors.AsType[*ValidationError](err); !ok || !strings.Contains(err.Error(), "REFRESH_NOW is set more than once") {
+		t.Errorf("err = %v, want a validation error naming REFRESH_NOW", err)
+	}
+}
+
+// The environment wins over the file, whatever the file's spelling.
+func TestEnvWinsOverLowerCaseKey(t *testing.T) {
+	t.Parallel()
+	c, err := Load(strings.NewReader(minimumYAML+"refresh_now: 20\n"), fakeEnv{vars: map[string]string{"KEBA_REFRESH_NOW": "30"}})
+	if err != nil || c.RefreshNow != 30 {
+		t.Errorf("cfg = %+v, err = %v, want REFRESH_NOW 30", c, err)
+	}
+}
+
 func TestValidationAggregates(t *testing.T) {
 	t.Parallel()
 	_, err := Load(strings.NewReader("MODBUS_PORT: 0\nLANGUAGE: fr\nMQTT_TOPIC: \"a/#\"\nFAILSAFE_KEEPALIVE: 2\n"), nil)
