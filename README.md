@@ -190,7 +190,8 @@ values meanwhile). Neither reads a register the catalog does not know,
 nor writes. Both go into the *Device support* issue form.
 
 The newest 20 reports per kind are kept in `$KEBA_DATA_DIR/diagreports`
-(the add-on: `/data/diagreports`), else
+(the add-on: `/data/diagreports`; the service of the Linux installer:
+`/var/lib/go-keba2mqtt/keba2mqtt/diagreports`), else
 `$XDG_STATE_HOME/keba2mqtt/diagreports` or
 `~/.local/state/keba2mqtt/diagreports`; without a writable directory they
 stay in memory. In a container, mount a volume and set `KEBA_DATA_DIR`.
