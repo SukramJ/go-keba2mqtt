@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package coordinator orchestrates the KEBA P40 → MQTT data flow.
 //

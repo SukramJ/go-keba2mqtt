@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package keba models the KEBA KeContact P40 / P40 Pro Modbus-TCP
 // interface (KEBA "Modbus TCP Programmers Guide" V1.03, document 135655,

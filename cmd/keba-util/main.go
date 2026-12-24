@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Command keba-util talks to a KEBA KeContact P40 over Modbus TCP
 // directly, without MQTT: list the catalog, read items or raw registers,

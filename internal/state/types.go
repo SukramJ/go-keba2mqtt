@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package state holds the live, in-memory view of the wallbox that the
 // optional web UI renders. The coordinator writes the latest processed

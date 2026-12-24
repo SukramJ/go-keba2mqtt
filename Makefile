@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
 # go-keba2mqtt — developer Makefile
 #
 # Tabs are required by GNU make. The whitespace rules below pin sane

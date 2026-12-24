@@ -1,5 +1,6 @@
 #!/usr/bin/with-contenv bashio
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
 # Home Assistant add-on entrypoint for go-keba2mqtt.
 #
 # Reads the add-on options (/data/options.json) via bashio, maps them onto

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
+#
 # go-keba2mqtt configuration
 #
 # Every key can be overridden by an environment variable with the KEBA_
