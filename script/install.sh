@@ -79,14 +79,16 @@ esac
 TTY=/dev/tty
 [ -r "$TTY" ] || TTY=/dev/stdin
 
+# The answer goes to stdout, so the question never may: without a terminal it
+# goes to stderr.
 prompt() {
 	local question="$1" default="${2:-}" answer
 	if [ -n "$default" ]; then
 		printf '%s%s%s [%s]: ' "${BOLD}" "$question" "${RESET}" "$default" > /dev/tty 2>/dev/null \
-			|| printf '%s [%s]: ' "$question" "$default"
+			|| printf '%s [%s]: ' "$question" "$default" >&2
 	else
 		printf '%s%s%s: ' "${BOLD}" "$question" "${RESET}" > /dev/tty 2>/dev/null \
-			|| printf '%s: ' "$question"
+			|| printf '%s: ' "$question" >&2
 	fi
 	IFS= read -r answer <"$TTY" || answer=""
 	[ -n "$answer" ] || answer="$default"

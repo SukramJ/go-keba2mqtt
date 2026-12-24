@@ -55,6 +55,10 @@ func Load(r io.Reader, env Env) (*Config, error) {
 		raw = map[string]any{}
 	}
 
+	raw, err := canonicalKeys(raw)
+	if err != nil {
+		return nil, err
+	}
 	var appliedEnv []string
 	if env != nil {
 		appliedEnv = applyEnvOverrides(raw, env)
@@ -89,13 +93,35 @@ func Load(r io.Reader, env Env) (*Config, error) {
 	return &cfg, nil
 }
 
+// canonicalKeys returns raw with every key in upper case, the spelling of
+// the yaml tags: yaml.v3 compares a key with the tag exactly (v3.0.1
+// decode.go:921) and drops what does not match without a word. A key given
+// in two spellings is refused, because nothing says which value is meant.
+func canonicalKeys(raw map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(raw))
+	var issues []string
+	for k, v := range raw {
+		key := strings.ToUpper(k)
+		if _, dup := out[key]; dup {
+			issues = append(issues, key+" is set more than once (keys differ only in case)")
+			continue
+		}
+		out[key] = v
+	}
+	if len(issues) > 0 {
+		sort.Strings(issues)
+		return nil, &ValidationError{Issues: issues}
+	}
+	return out, nil
+}
+
 // checkRenamedKeys refuses a configuration that still sets one of the
 // [renamedKeys], in the file or as a KEBA_* env override (both end up in
 // raw), naming the new key for each.
 func checkRenamedKeys(raw map[string]any) error {
 	var issues []string
 	for _, k := range renamedKeys {
-		if rawHasKey(raw, k[0]) {
+		if _, ok := raw[k[0]]; ok {
 			issues = append(issues, fmt.Sprintf("%s was renamed to %s; rename the key (env: %s%s → %s%s)",
 				k[0], k[1], EnvPrefix, k[0], EnvPrefix, k[1]))
 		}
@@ -196,7 +222,7 @@ func applyEnvOverrides(raw map[string]any, env Env) []string {
 		if !strings.HasPrefix(key, EnvPrefix) {
 			continue
 		}
-		cfgKey := key[len(EnvPrefix):]
+		cfgKey := strings.ToUpper(key[len(EnvPrefix):])
 		if cfgKey == "" {
 			continue
 		}

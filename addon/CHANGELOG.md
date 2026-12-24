@@ -10,6 +10,16 @@
 - The release archives, the images and the installer carry
   `THIRD-PARTY-NOTICES.md`; the images carry `LICENSE` as well.
 
+### Fixed
+- **Keys in lower case work in `config.yaml`**: the bridge took a key such as
+  `evcc_enable: true` for set, but its value never arrived: a switch stayed
+  off without a word, and `refresh_now: 20` stopped the start with "got 0".
+  Upper and lower case now mean the same, also behind `KEBA_`. A key given
+  twice in different case is refused at the start.
+- **Installer without a terminal**: the answer to a question also held the
+  question, so `config.yaml` got a wrong `MODBUS_IP` and
+  `MQTT_SERVER`.
+
 # Version 1.0.0 (2026-12-20)
 
 First stable release: the MQTT topics, the evcc profile and the

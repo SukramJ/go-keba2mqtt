@@ -32,39 +32,32 @@ const (
 	DefaultLanguage = "en"
 )
 
-// rawHasKey reports whether raw contains key in any case. Only the
-// upper-case spelling reaches the [Config]: yaml.v3 compares a key with the
-// yaml tag exactly. A key written in lower case therefore counts as set
-// here and gets no default, while its field keeps the zero value.
-func rawHasKey(raw map[string]any, key string) bool {
-	for k := range raw {
-		if strings.EqualFold(k, key) {
-			return true
-		}
-	}
-	return false
-}
-
 // applyDefaults fills in the documented defaults. For fields whose zero
 // value is itself legal (or must be refused by Validate rather than
 // silently replaced), key presence in raw decides — not the zero value.
+// raw is the merged file and environment, its keys as [canonicalKeys]
+// spells them.
 func applyDefaults(c *Config, raw map[string]any) {
-	if !rawHasKey(raw, "MODBUS_PORT") {
+	has := func(key string) bool {
+		_, ok := raw[key]
+		return ok
+	}
+	if !has("MODBUS_PORT") {
 		c.ModbusPort = DefaultModbusPort
 	}
-	if !rawHasKey(raw, "MODBUS_UNIT_ID") {
+	if !has("MODBUS_UNIT_ID") {
 		c.ModbusUnitID = DefaultModbusUnitID
 	}
-	if !rawHasKey(raw, "MODBUS_TIMEOUT") {
+	if !has("MODBUS_TIMEOUT") {
 		c.ModbusTimeout = DefaultModbusTimeout
 	}
-	if !rawHasKey(raw, "MODBUS_READ_INTERVAL") {
+	if !has("MODBUS_READ_INTERVAL") {
 		c.ModbusReadInterval = DefaultModbusReadInterval
 	}
-	if !rawHasKey(raw, "MODBUS_WRITE_INTERVAL") {
+	if !has("MODBUS_WRITE_INTERVAL") {
 		c.ModbusWriteInterval = DefaultModbusWriteInterval
 	}
-	if !rawHasKey(raw, "MQTT_PORT") {
+	if !has("MQTT_PORT") {
 		c.MQTTPort = DefaultMQTTPort
 		if c.MQTTTLS {
 			c.MQTTPort = mqttDefaultTLSPort
@@ -73,25 +66,25 @@ func applyDefaults(c *Config, raw map[string]any) {
 	if c.MQTTTopic == "" {
 		c.MQTTTopic = DefaultMQTTTopic
 	}
-	if !rawHasKey(raw, "MQTT_MAINTENANCE") {
+	if !has("MQTT_MAINTENANCE") {
 		c.MQTTMaintenance = DefaultMQTTMaintenance
 	}
-	if !rawHasKey(raw, "MQTT_STATS_INTERVAL") {
+	if !has("MQTT_STATS_INTERVAL") {
 		c.MQTTStatsInterval = DefaultMQTTStatsInterval
 	}
 	c.HASSBaseTopic = NormalizeHASSBaseTopic(c.HASSBaseTopic)
 	// No default of its own: empty leaves the birth topic to go-hamqtt.
 	c.HASSBirthTopic = strings.TrimSpace(c.HASSBirthTopic)
-	if !rawHasKey(raw, "HASS_BIRTH_GRACETIME") {
+	if !has("HASS_BIRTH_GRACETIME") {
 		c.HASSBirthGracetime = DefaultHASSBirthGracetime
 	}
-	if !rawHasKey(raw, "REFRESH_NOW") {
+	if !has("REFRESH_NOW") {
 		c.RefreshNow = DefaultRefreshNow
 	}
-	if !rawHasKey(raw, "REFRESH_CONFIG") {
+	if !has("REFRESH_CONFIG") {
 		c.RefreshConfig = DefaultRefreshConfig
 	}
-	if !rawHasKey(raw, "REFRESH_STATIC") {
+	if !has("REFRESH_STATIC") {
 		c.RefreshStatic = DefaultRefreshStatic
 	}
 	if c.WebBind == "" {
