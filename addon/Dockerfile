@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
 # Home Assistant add-on Dockerfile (local-build FALLBACK path).
 #
 # PREFERRED PATH: do not build this file at all. Instead let the Supervisor
@@ -63,6 +64,7 @@ ARG BUILD_FROM
 FROM ${BUILD_FROM}
 
 COPY --from=builder /out/keba2mqtt /usr/bin/keba2mqtt
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/licenses/go-keba2mqtt/
 
 # Add-on entrypoint: reads /data/options.json and exec's the daemon.
 COPY script/run.sh /run.sh

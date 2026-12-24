@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package config
 
@@ -34,10 +34,10 @@ func TestDefaultsFollowTheSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.ModbusPort != 502 || c.ModbusUnitID != 255 {
-		t.Errorf("modbus defaults %d/%d, want 502/255 (spec §2)", c.ModbusPort, c.ModbusUnitID)
+		t.Errorf("modbus defaults %d/%d, want 502/255 (guide §2)", c.ModbusPort, c.ModbusUnitID)
 	}
 	if c.ModbusReadIntervalDuration().Milliseconds() != 500 || c.ModbusWriteIntervalDuration().Seconds() != 5 {
-		t.Errorf("intervals %v/%v, want 500ms/5s (spec §2)", c.ModbusReadIntervalDuration(), c.ModbusWriteIntervalDuration())
+		t.Errorf("intervals %v/%v, want 500ms/5s (guide §2)", c.ModbusReadIntervalDuration(), c.ModbusWriteIntervalDuration())
 	}
 	if c.MQTTTopic != "keba" || c.MQTTPort != 1883 || c.MQTTBrokerURL() != "tcp://localhost" {
 		t.Errorf("mqtt defaults %q/%d/%q", c.MQTTTopic, c.MQTTPort, c.MQTTBrokerURL())

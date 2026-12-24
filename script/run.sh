@@ -1,10 +1,12 @@
 #!/usr/bin/with-contenv bashio
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
 # Home Assistant add-on entrypoint for go-keba2mqtt.
 #
 # Reads the add-on options (/data/options.json) via bashio, maps them onto
 # the daemon's KEBA_* environment variables, wires up Ingress, and exec's
-# the binary so it becomes PID 1 and receives signals directly. The add-on
+# the binary in place of this script; the init of the base image
+# (s6-overlay) stays PID 1. The add-on
 # ships no config file — every setting is supplied through KEBA_* env
 # (the daemon falls back to env-only when no config.yaml is found).
 #
@@ -106,7 +108,7 @@ export KEBA_LANGUAGE KEBA_DEBUG
 
 # --- Diagnostic web UI / Ingress ---
 # Bind to all interfaces on 8080 so the Supervisor's Ingress proxy can reach
-# the UI. The SPA uses relative URLs, so it works behind the ingress prefix.
+# the UI. The dashboard uses relative URLs, so it works behind the ingress prefix.
 KEBA_WEB_ENABLE="$(bashio::config 'web_enable')"
 export KEBA_WEB_ENABLE
 export KEBA_WEB_BIND="0.0.0.0:8080"

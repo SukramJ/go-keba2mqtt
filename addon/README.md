@@ -7,7 +7,7 @@ evcc profile and a diagnostic web UI.
 
 ## Installation
 
-1. In Home Assistant go to **Settings → Add-ons → Add-on Store**.
+1. In Home Assistant go to **Settings → Apps → Install app**.
 2. Click the **⋮** menu (top right) → **Repositories** and add:
    `https://github.com/SukramJ/go-keba2mqtt`
 3. The **go-keba2mqtt** add-on now appears in the store. Open it and

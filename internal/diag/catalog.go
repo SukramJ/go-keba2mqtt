@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package diag is this bridge's part of the diagnostic reports
 // (go-bridgeui diagreport): its codes and their guided steps, the
@@ -67,11 +67,11 @@ var (
 	deviceReport  = diagreport.Guide{ID: diagreport.GuideSendDeviceReport, Text: "Create a device profile in the Diagnostics section and send it with the Device support form."}
 	network       = diagreport.Guide{ID: GuideCheckNetwork, Text: "Check MODBUS_IP and MODBUS_PORT (502), that the wallbox is powered and reachable from the bridge, and its network connection."}
 	enableModbus  = diagreport.Guide{ID: GuideEnableModbus, Text: "Enable the Modbus TCP control interface of the wallbox (it is off by default) in the KEBA eMobility App, and check its port there."}
-	singleClient  = diagreport.Guide{ID: GuideSingleClient, Text: "The wallbox serves one Modbus client: stop other energy managers or tools that talk Modbus to it, and connect them through MQTT instead."}
+	singleClient  = diagreport.Guide{ID: GuideSingleClient, Text: "Keep to one Modbus client: stop other energy managers or tools that talk Modbus to the wallbox, and connect them through MQTT instead."}
 	setUnit       = diagreport.Guide{ID: GuideSetUnitID, Text: "Set MODBUS_UNIT_ID to the unit id the probe found answering (the P40's factory setting is 255; the KEBA eMobility App shows and changes it)."}
 	raiseTimeout  = diagreport.Guide{ID: GuideRaiseTimeout, Text: "Raise MODBUS_TIMEOUT if the wallbox answers slowly on this network."}
 	firmware      = diagreport.Guide{ID: GuideUpdateFirmware, Text: "Update the wallbox's firmware: older firmware lacks registers of the Modbus guide V1.03."}
-	wallboxState  = diagreport.Guide{ID: GuideWallboxState, Text: "Check the wallbox's state: some commands are refused while it is in an error state or its configuration does not allow them (phase switching needs Modbus TCP as its source)."}
+	wallboxState  = diagreport.Guide{ID: GuideWallboxState, Text: "Check the wallbox's state and settings (phase switching, for example, needs Modbus TCP as its source)."}
 	waitReconnect = diagreport.Guide{ID: GuideWaitReconnect, Text: "Wait: the bridge reconnects on its own; a wallbox that is rebooting or updating answers again by itself."}
 	commandValue  = diagreport.Guide{ID: GuideCommandValue, Text: "Check the value the automation sends: the evidence names the accepted range or options."}
 	slowDown      = diagreport.Guide{ID: GuideSlowAutomation, Text: "Check automations that send many commands at once; the wallbox takes one write every 5 s."}

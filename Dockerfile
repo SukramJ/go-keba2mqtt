@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-keba2mqtt Authors.
 # Multi-stage build for go-keba2mqtt.
 #
 # CGO is disabled so the resulting binary is statically linked against
@@ -6,8 +7,8 @@
 # carrying no shell, no package manager and no userland to attack.
 #
 # The register catalog is compiled in (internal/keba) and the optional
-# web UI's static assets are go:embed-ed, so the image carries the binary
-# and the annotated config template and nothing else.
+# web UI's static assets are go:embed-ed, so the image carries the two
+# binaries, the annotated config template and the licence texts.
 
 # ---------- Stage 1: build ----------
 FROM golang:1.27.5-alpine AS builder
@@ -45,6 +46,7 @@ WORKDIR /app
 # Binaries + the annotated config template for reference.
 COPY --from=builder /out/keba2mqtt /out/keba-util /app/
 COPY --from=builder /src/config-template.yaml /app/
+COPY LICENSE THIRD-PARTY-NOTICES.md /app/
 
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v

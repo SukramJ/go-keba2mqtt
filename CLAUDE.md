@@ -23,8 +23,10 @@ transport with go-mtec2mqtt through `sukramj.dev/go-modbus`.
 - **License: MIT.** Every Go source file starts with:
   ```go
   // SPDX-License-Identifier: MIT
-  // Copyright (C) 2026 SukramJ
+  // Copyright (C) 2026 The go-keba2mqtt Authors.
   ```
+  `script/headercheck` holds the heads; [`docs/provenance.md`](./docs/provenance.md)
+  has the rules.
   The KEBA guide is © KEBA and must not be committed (`/spec/` is in
   `.gitignore`).
 - **Deployment**: two static binaries (`CGO_ENABLED=0`): the `keba2mqtt`
@@ -53,7 +55,8 @@ transport with go-mtec2mqtt through `sukramj.dev/go-modbus`.
   (otherwise a back-to-back poll starves it — measured against a simulated
   P40). Never add a second path to the
   transport that bypasses `keba.Device`.
-- **One Modbus client.** The P40 expects a single EMS. Integrations (evcc)
+- **One Modbus client.** The guide's intervals are the wallbox's, not a
+  client's, and two controllers overwrite each other's limit. Integrations (evcc)
   go through MQTT, never in parallel over Modbus.
 - **Writes have no direct readback.** Most write registers have a read
   counterpart (5004→1100, 5016→1600, 5018→1602, 5050→1550, 5052→1552); the
@@ -71,7 +74,8 @@ transport with go-mtec2mqtt through `sukramj.dev/go-modbus`.
 cmd/keba2mqtt/         daemon entry point (composition root)
 cmd/keba-util/         CLI: list / read / raw / write, directly over Modbus
 internal/keba/         catalog (Items, Registers, Options), Decode/Encode, paced Device
-internal/evcc/         the shared evcc profile: Derive (status A–F, …), command parsing, docs contract test
+internal/diag/         diagnostic reports: codes, guided steps, classifier, environment
+internal/evcc/         the shared evcc profile: Derive (status A, B, C, E, …), command parsing, docs contract test
 internal/hass/         topic functions (StateTopic, CommandTopic, CommandFilter, ConnectedTopic, OnlineTopic) + discovery document (RenderBundle)
 internal/coordinator/  boot (static read, discovery), poll scheduler, write queue (coalescing, idempotent), evcc commands, keepalive, availability, web backend
 internal/config/       YAML loader + KEBA_* env overlay + defaults + validation
@@ -79,9 +83,11 @@ internal/state/        thread-safe live-value cache for the web UI
 internal/web/          go-bridgeui adapter: the coordinator's state as the shared dashboard's contract, page layout + labels (i18n/)
 internal/version/      build info (Version/Commit/BuildDate via ldflags)
 addon/                 Home Assistant add-on (manifest, Dockerfile, DOCS.md, CHANGELOG.md)
+notes/                 fact notes the code relies on
+docs/provenance.md     where facts and files come from
 docs/evcc.md           evcc integration incl. the evcc.yaml snippet (checked by internal/evcc/docs_test.go)
-script/                install.sh (curl|bash installer), run.sh (add-on entrypoint), extract-release-notes.sh
-.github/workflows/     ci.yml, codeql.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, dependabot-auto-merge.yml
+script/                install.sh (curl|bash installer), run.sh (add-on entrypoint), extract-release-notes.sh, headercheck/ (heads, notices, labels)
+.github/workflows/     ci.yml, codeql.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, dependabot-auto-merge.yml, issue-guard.yml
 ```
 
 ## Development Commands
@@ -92,7 +98,7 @@ All in the `Makefile` (`make help`):
 make build          # bin/keba2mqtt + bin/keba-util
 make run            # build-daemon, run against ./config.yaml
 make test           # go test -race -count=1 ./...
-make check          # vet + fmt-check + lint + test — the pre-commit/pre-push gate
+make check          # vet + fmt-check + lint + test — the local gate; no hook runs it
 make lint           # golangci-lint
 make vuln           # govulncheck
 make licenses       # go-licenses: no GPL/AGPL/LGPL/MPL dependencies
@@ -130,7 +136,7 @@ make setup          # pinned tooling + git hooks
 - **Git hooks**: `make hooks` blocks direct commits on `main`/`master`.
 - **Commit style**: Conventional Commits with a scope (`feat(evcc): …`,
   `fix(keba): …`, `chore(deps): …`).
-- **Release bookkeeping — three files move together.** A version bump
+- **Release bookkeeping — four files move together.** A version bump
   touches `internal/version/version.go` and `addon/config.yaml`, and every
   `changelog.md` entry is mirrored into `addon/CHANGELOG.md` (identical).
 

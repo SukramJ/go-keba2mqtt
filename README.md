@@ -32,7 +32,7 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
   switching source), a switch (enable station) and buttons (unlock plug,
   fast charging), German or English names, `unique_id`s keyed on the serial
   so several wallboxes coexist.
-- **evcc profile** (opt-in): charger status A–F, enable, max current (A and
+- **evcc profile** (opt-in): charger status (A, B, C, E), enable, max current (A and
   mA precision), 1p/3p phase switching and RFID identification under
   `<name>/…/evcc/…` — see [docs/evcc.md](./docs/evcc.md).
 - **Failsafe keepalive** (opt-in): re-writes the commanded current so the
@@ -48,9 +48,10 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
 
 Modbus TCP is **off by default** on the P40. Enable it in the KEBA
 eMobility App (or via OCPP / REST API) and note port (default `502`) and
-Unit ID (default `255`). The P40 is meant to have **one** Modbus client:
-do not run an energy manager's own KEBA Modbus driver in parallel — point
-it at this bridge's MQTT topics instead.
+Unit ID (default `255`). Keep to **one** Modbus client, so
+that the request intervals hold and no second one overwrites the current: do
+not run an energy manager's own KEBA Modbus driver in parallel — point it at
+this bridge's MQTT topics instead.
 
 ## Quickstart
 
@@ -88,7 +89,7 @@ Or mount a config: `-v /path/to/config:/config:ro` with
 
 ### Home Assistant add-on
 
-1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories**, add
+1. **Settings → Apps → Install app → ⋮ → Repositories**, add
    `https://github.com/SukramJ/go-keba2mqtt`.
 2. Install **go-keba2mqtt**, set `modbus_ip` (leave `mqtt_server` empty to
    use the Home Assistant broker) and start it.
@@ -118,7 +119,7 @@ Windows) and `~/.config/keba2mqtt/config.yaml`, and otherwise runs from
 ./bin/keba-util raw 1000 1016                 # raw UINT32 registers
 ```
 
-Stop the daemon first — the wallbox expects a single Modbus client.
+Stop the daemon first: it and the CLI do not share the request intervals.
 
 ## Configuration
 
@@ -266,6 +267,7 @@ internal/hass/        topic schema + Home Assistant discovery document (go-hamqt
 internal/coordinator/ boot, poll scheduler, write queue, evcc commands, keepalive, availability
 internal/config/      YAML + KEBA_* env + validation
 internal/state/       live value cache for the web UI
+internal/diag/        diagnostic reports: error codes, probes, device profile
 internal/web/         web UI: adapter to the shared go-bridgeui dashboard
 ```
 
@@ -281,13 +283,14 @@ contributions are welcome under the [AI contribution policy](./AI_POLICY.md).
 
 | Component | Status |
 | --- | --- |
-| Wallbox | KEBA KeContact P40, P40 Pro with Modbus TCP enabled (guide V1.03). Phase switching, the enable register and fast charging need a current wallbox firmware (see the guide's revision record). |
-| MQTT | MQTT 5.0 (3.1.1 selectable in go-mqtt), plain or TLS |
+| Wallbox | KEBA KeContact P40, P40 Pro with Modbus TCP enabled (guide V1.03). Phase switching and the enable register need a later wallbox firmware than the first (see the guide's revision record). |
+| MQTT | MQTT 5.0, plain or TLS |
 | Home Assistant | 2024.11 or newer (device-based discovery) |
 | Go | 1.27+ |
 
 ## License
 
-MIT — see [LICENSE](./LICENSE). KEBA and KeContact are trademarks of KEBA;
+MIT — see [LICENSE](./LICENSE); [docs/provenance.md](./docs/provenance.md)
+states where facts and files come from. KEBA and KeContact are trademarks of KEBA;
 this project is not affiliated with KEBA. The programmers guide it implements
 is © KEBA and not redistributed here.

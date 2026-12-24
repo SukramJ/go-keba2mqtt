@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package state
 
@@ -38,7 +38,7 @@ func TestUpdateGroupSnapshotIsolated(t *testing.T) {
 }
 
 // TestUpdateGroupMergesPartialReads pins merge semantics: a cycle that
-// only returned part of the group (a cluster that timed out, a
+// only returned part of the group (a register that timed out, a
 // reconnect window) must not make the other registers disappear from
 // the dashboard while UpdatedAt still advertises a fresh cycle.
 func TestUpdateGroupMergesPartialReads(t *testing.T) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package keba
 
@@ -12,7 +12,7 @@ import (
 )
 
 // FirmwareEnergyFixed is the first software version whose registers
-// 1036 and 1502 report 0.1 Wh. Below it they report Wh (spec §5).
+// 1036 and 1502 count in 0.1 Wh. Below it they report Wh (guide §5).
 const FirmwareEnergyFixed = 10201
 
 // Decode errors.
@@ -86,7 +86,7 @@ func FormatFirmware(raw uint32) string {
 }
 
 // FormatRFID renders register 1500 as the hexadecimal UID prefix the
-// card reader saw (spec §3.6.1: 3570234960 → "D4CD7650"). Zero means no
+// card reader saw (guide §3.6.1: 3570234960 → "D4CD7650"). Zero means no
 // card was used and renders empty.
 func FormatRFID(raw uint32) string {
 	if raw == 0 {
@@ -95,7 +95,7 @@ func FormatRFID(raw uint32) string {
 	return fmt.Sprintf("%08X", raw)
 }
 
-// Product is register 1016 decoded (spec §3.4.2): one decimal digit per
+// Product is register 1016 decoded (guide §3.4.2): one decimal digit per
 // feature, family first.
 type Product struct {
 	Family    int

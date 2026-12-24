@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package keba
 
@@ -14,7 +14,7 @@ import (
 	"sukramj.dev/go-modbus/modbustest"
 )
 
-// Spec examples, verbatim, through the catalog's own items.
+// The guide's example values, through the catalog's own items.
 func TestDecodeSpecExamples(t *testing.T) {
 	t.Parallel()
 	c := NewCatalog(true)
@@ -61,7 +61,7 @@ func TestDecodeSpecExamples(t *testing.T) {
 	}
 }
 
-// Spec §5: firmware below 1.2.1 reports 1036 and 1502 in Wh.
+// Guide §5: firmware below 1.2.1 reports 1036 and 1502 in Wh.
 func TestEnergyFirmwareBug(t *testing.T) {
 	t.Parallel()
 	c := NewCatalog(false)

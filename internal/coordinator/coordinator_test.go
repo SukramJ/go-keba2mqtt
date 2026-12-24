@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package coordinator
 
@@ -379,7 +379,7 @@ func TestEVCCProfile(t *testing.T) {
 		modbustest.Write{Address: 5004, Value: 12500})
 	f.waitVal(t, f.topic("evcc", "maxcurrent"), 12.5)
 
-	// evcc re-sends unchanged state every cycle: free.
+	// A repeated command is free.
 	f.set("evcc", "enable", "true")
 	f.set("evcc", "maxcurrent", "12.5")
 	time.Sleep(100 * time.Millisecond)
@@ -443,7 +443,7 @@ func TestEVCCFirstCommandBeforeFirstPoll(t *testing.T) {
 
 // TestTheBirthTopicIsTheRuntimesWhateverThePrefix: Home Assistant announces
 // its (re)start on homeassistant/status whatever the discovery prefix is
-// (go-hamqtt decision 72), so the coordinator subscribes the topic the
+// (go-hamqtt: publisher.DefaultBirthTopic), so the coordinator subscribes the topic the
 // runtime itself watches (publisher.Runtime.BirthTopic), not
 // `<HASS_BASE_TOPIC>/status`, which under a non-default prefix is a topic Home
 // Assistant never publishes on.
@@ -467,7 +467,7 @@ func TestTheBirthTopicIsTheRuntimesWhateverThePrefix(t *testing.T) {
 }
 
 // TestTransientWriteErrorsFollowGoModbusClasses pins isTransient against the
-// error classes go-modbus v0.3.0 reports (its err-01): a write the caller
+// error classes go-modbus v0.3.0 reports: a write the caller
 // cancels mid-transaction matches context.Canceled and is final — no retry
 // and no `write_retry` warn at shutdown, which it used to cost as a bare
 // `i/o timeout`; a device that misses Config.Timeout matches

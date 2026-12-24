@@ -6,7 +6,8 @@ Modbus TCP is **off by default** on the KeContact P40. Enable it in the KEBA
 eMobility App (or via OCPP / REST API). Note the port (default `502`) and the
 Unit ID (default `255`) shown there.
 
-The P40 is meant to have **one** Modbus client. Do not let an energy manager
+Keep to **one** Modbus client, so that the request intervals hold and no second
+one overwrites the current. Do not let an energy manager
 (or evcc's own KEBA driver) talk Modbus to it in parallel — let them use this
 add-on's MQTT topics instead (see *evcc* below).
 

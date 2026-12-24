@@ -1,3 +1,15 @@
+# Version unreleased
+
+## What's Changed
+
+### Changed
+- The heads of the files name "The go-keba2mqtt Authors" (`AUTHORS`);
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- Comments, pages and one step of the diagnostics: statements about the
+  wallbox and evcc checked against the KEBA guide and evcc, and corrected.
+- The release archives, the images and the installer carry
+  `THIRD-PARTY-NOTICES.md`; the images carry `LICENSE` as well.
+
 # Version 1.0.0 (2026-12-20)
 
 First stable release: the MQTT topics, the evcc profile and the

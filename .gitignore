@@ -1,49 +1,19 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
-*.test
-
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
-*.coverprofile
-profile.cov
-
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
-go.work
-go.work.sum
-
-# Compiled output from `make build`
+# Build and release output (make build, make release)
 /bin/
-
-# env file
-.env
-
-# Editor/IDE
-# .idea/
-# .vscode/
-/.idea
-# The operator's runtime config (developed from config-template.yaml) is
-# ignored, but NOT the Home Assistant add-on manifest of the same name.
-config.yaml
-!/addon/config.yaml
-
-# Release artefacts from `make release`
 /dist/
 
-# Personal Claude Code settings
-/.claude/settings.local.json
+# Coverage profile (make test-cover)
+/coverage.out
 
-# Vendor documentation (© KEBA, not redistributed — see README)
+# The operator's configuration, made from config-template.yaml; it can hold
+# passwords. addon/config.yaml is the add-on's manifest and is tracked.
+/config.yaml
+
+# The KEBA programmers guide stays local (README.md, License)
 /spec/
+
+# Local settings
+/.claude/settings.local.json
+/.env
+/.idea/
+.DS_Store

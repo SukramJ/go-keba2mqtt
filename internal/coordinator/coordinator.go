@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package coordinator orchestrates the KEBA P40 → MQTT data flow.
 //
@@ -645,8 +645,8 @@ func (c *Coordinator) bundlePacketSize(payload []byte) (uint64, error) {
 }
 
 // onBirth handles Home Assistant's birth message: re-send the document,
-// because a Home Assistant that restarted against a broker without
-// persistence has forgotten it.
+// in case the broker no longer holds the retained copy. One without
+// persistence loses it when it restarts.
 func (c *Coordinator) onBirth(msg *mqtt.Message) {
 	if msg.Topic != c.hassStatus || string(msg.Payload) != publisher.BirthPayload {
 		return

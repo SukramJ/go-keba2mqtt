@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package hass renders this bridge's topic schema and its Home Assistant
 // MQTT discovery document through sukramj.dev/go-hamqtt.

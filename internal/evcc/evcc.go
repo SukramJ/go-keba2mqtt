@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 // Package evcc is this bridge's side of the shared evcc profile — the
 // one MQTT surface go-keba2mqtt, go-mtec2mqtt and go-zendure2mqtt expose
@@ -124,8 +124,8 @@ func Derive(values map[string]any, raw map[uint16]uint32) map[string]any {
 // up reports A (no vehicle) instead of F, so a reboot of the wallbox is no
 // error in evcc.
 //
-// The cable state's bit 2 (values 5 and 7, and 7 on cable variants) is
-// "connected to the vehicle"; everything below it is "no vehicle".
+// The cable state's bit 2 is "connected to the vehicle": values 5 and 7 on
+// socket variants, 7 on cable variants. The values below 4 are "no vehicle".
 func Status(chargingState, cableState uint32) string {
 	switch chargingState {
 	case keba.StateError:

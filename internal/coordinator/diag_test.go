@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package coordinator
 
@@ -193,7 +193,7 @@ func TestStartReportSucceeds(t *testing.T) {
 	noLeaks(t, r)
 }
 
-// The #68 lesson: a wallbox that answers under another unit id is named
+// A wallbox that answers under another unit id is named
 // by the start report, with the unit the probe found.
 func TestStartReportProbesTheUnitID(t *testing.T) {
 	t.Parallel()

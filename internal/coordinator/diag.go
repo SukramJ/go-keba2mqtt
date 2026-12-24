@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-keba2mqtt Authors.
 
 package coordinator
 
@@ -31,8 +31,8 @@ var commandFollow = time.Second
 const commandHistory = 30 * time.Second
 
 // refusalQuiet is how long the same refusal (topic and error) is not
-// reported again: evcc re-sends its commands every cycle, and one report
-// says all a repeat would.
+// reported again: an automation may repeat its command, and one
+// report says all a repeat would.
 const refusalQuiet = 10 * time.Minute
 
 // readbackTimeout bounds a command report's read-back through the paced
@@ -386,7 +386,7 @@ var profileCatalog = keba.NewCatalog(true)
 // profile is the wallbox's register excerpt from the last polls: every
 // register the catalog knows, its current value and what the bridge makes
 // of it. It reads nothing itself, so it never probes a register the
-// catalog does not know (concept §D.3.2).
+// catalog does not know.
 func (c *Coordinator) profile() diagreport.DeviceProfile {
 	id := c.ident.Load()
 	c.mu.Lock()
