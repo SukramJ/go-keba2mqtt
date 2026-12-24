@@ -50,7 +50,7 @@ body:
       required: true
     attributes:
       label: go-keba2mqtt version
-      placeholder: 1.0.0
+      placeholder: 1.0.1
   - type: textarea
     id: report
     validations:
