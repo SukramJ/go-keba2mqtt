@@ -4,7 +4,7 @@
   "cfg.evcc": "evcc-Profil",
   "cfg.hass": "Home Assistant",
   "cfg.keepalive": "Failsafe-Keepalive",
-  "cfg.keepalive_max_age": "Keepalive ohne Befehle",
+  "cfg.keepalive_max_age": "Keepalive einer Ladung ohne Befehle",
   "cfg.modbus": "Modbus",
   "cfg.mqtt": "MQTT",
   "cfg.refresh_config": "Aktualisierung Konfig",

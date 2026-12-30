@@ -71,7 +71,7 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 				t.Errorf("%s: watchdog timeout %v, want at most half of FAILSAFE_KEEPALIVE_MAX_AGE (%v)", field, d, maxAge)
 			}
 			if _, ok := src["reset"]; ok {
-				t.Errorf("%s: the watchdog must repeat every value, a stop included", field)
+				t.Errorf("%s: the watchdog must repeat every value", field)
 			}
 			src, _ = src["set"].(map[string]any)
 			repeated = append(repeated, field)

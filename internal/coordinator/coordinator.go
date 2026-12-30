@@ -187,7 +187,8 @@ type Coordinator struct {
 	evccEnabled *bool
 	evccCurrent *float64
 	// currentCmd is the raw value the last command wanted in register 5004,
-	// for the failsafe keepalive. Nil until something commands a current.
+	// for the failsafe keepalive. Nil until something commands a current,
+	// so also after a restart: it is kept in memory only.
 	currentCmd *uint16
 	// lastCommand is when the last command was accepted, whatever it was
 	// for: the sign of life FAILSAFE_KEEPALIVE_MAX_AGE counts from.

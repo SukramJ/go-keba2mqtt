@@ -325,3 +325,24 @@ func TestTheFirstCurrentAfterTheKeepaliveIsWritten(t *testing.T) {
 	f.set("now", keba.KeyChargingCurrent, "8")
 	f.waitWrites(t, current(8000), current(8000))
 }
+
+// The maximum age does not end a stop: it is repeated until a new current is
+// commanded, and that one has the maximum age again.
+func TestTheKeepaliveRepeatsAStopWithoutLimit(t *testing.T) {
+	t.Parallel()
+	f := start(t, "") // the default maximum age: 600 s
+	f.set("now", keba.KeyChargingCurrent, "0")
+	f.waitWrites(t, current(0))
+	f.runKeepalive(t)
+	f.clock.Add(int64(24 * time.Hour))
+	if f.keepaliveWrites() == 0 {
+		t.Fatal("the stop is no longer repeated a day after the command")
+	}
+
+	f.set("now", keba.KeyChargingCurrent, "8")
+	eventually(t, "the new current", func() bool { return slices.Contains(f.bank.Writes(), current(8000)) })
+	f.clock.Add(int64(601 * time.Second))
+	if n := f.keepaliveWrites(); n != 0 {
+		t.Errorf("%d writes 601 s after the current was commanded", n)
+	}
+}

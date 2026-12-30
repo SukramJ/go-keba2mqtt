@@ -650,8 +650,9 @@ func (c *Coordinator) phasesJob(n int) *writeJob {
 // FAILSAFE_KEEPALIVE, so the wallbox's EMS failsafe does not engage while a
 // command stands. It writes nothing until something has commanded a
 // current, and never takes the place of a command: one that is queued
-// writes the register itself. It ends FAILSAFE_KEEPALIVE_MAX_AGE after the
-// last command; see [Coordinator.keepaliveCurrent].
+// writes the register itself. A current above 0 ends
+// FAILSAFE_KEEPALIVE_MAX_AGE after the last command, a stop does not; see
+// [Coordinator.keepaliveCurrent].
 func (c *Coordinator) keepalive(ctx context.Context) error {
 	return c.keepaliveEvery(ctx, c.deps.Cfg.FailsafeKeepaliveDuration())
 }
@@ -688,7 +689,9 @@ func (c *Coordinator) keepaliveEvery(ctx context.Context, every time.Duration) e
 
 // keepaliveCurrent is the raw current the keepalive repeats, if any.
 //
-// It ends the keepalive when the last command is older than
+// A stop is repeated until a new current is commanded: ending it would let
+// the wallbox charge at its failsafe current. For a current above 0 it ends
+// the keepalive when the last command is older than
 // FAILSAFE_KEEPALIVE_MAX_AGE: the current is forgotten, so that a later
 // command for something else does not bring it back, and the next one for the
 // current is written whatever the wallbox reported before its failsafe.
@@ -697,6 +700,9 @@ func (c *Coordinator) keepaliveCurrent() (raw uint16, ok bool) {
 	defer c.mu.Unlock()
 	if c.currentCmd == nil {
 		return 0, false
+	}
+	if *c.currentCmd == 0 {
+		return 0, true
 	}
 	maxAge := c.deps.Cfg.FailsafeKeepaliveMaxAgeDuration()
 	if age := c.deps.Now().Sub(c.lastCommand); maxAge > 0 && age > maxAge {

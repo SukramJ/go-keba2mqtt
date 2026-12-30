@@ -4,18 +4,22 @@
 
 ### Added
 - `FAILSAFE_KEEPALIVE_MAX_AGE` (add-on option `failsafe_keepalive_max_age`),
-  default `600` seconds: the failsafe keepalive ends when no command has arrived
-  for that long, so the wallbox's failsafe engages when evcc or Home Assistant
-  stops. Every accepted command renews it, an unchanged one too; `0` = no limit.
+  default `600` seconds: the failsafe keepalive of a current above 0 ends when no
+  command has arrived for that long, so the wallbox's failsafe engages when evcc
+  or Home Assistant stops. Every accepted command renews it, an unchanged one
+  too; `0` = no limit. A stop is repeated without a limit.
 
 ### Changed
 - **`FAILSAFE_KEEPALIVE` needs a controller that repeats its command.** It used
-  to repeat the last current, a stop included, for as long as the bridge ran.
+  to repeat every current for as long as the bridge ran; now it does so for a
+  stop only.
   With evcc, wrap `maxcurrentmillis` in the `watchdog` of `docs/evcc.md`;
   without it a steady charge drops to the wallbox's failsafe current after 10
-  minutes. The same holds for a stop: set the failsafe current to 0 if the
-  wallbox must not charge without a controller. `FAILSAFE_KEEPALIVE_MAX_AGE: 0`
-  keeps the old behaviour. Nothing changes while `FAILSAFE_KEEPALIVE` is 0.
+  minutes. `FAILSAFE_KEEPALIVE_MAX_AGE: 0` keeps the old behaviour. Nothing
+  changes while `FAILSAFE_KEEPALIVE` is 0. As before, the repeated current is
+  kept in memory only: after a restart of the bridge nothing is repeated, a stop
+  neither, until a command comes. Set the failsafe current to 0 if the wallbox
+  must not charge then.
 - A charging current of 0 set by Home Assistant or the web UI stays in force
   until charging is started again: evcc's `maxcurrent` is remembered meanwhile
   and evcc's `enable` starts it. A current above 0 set that way also counts as

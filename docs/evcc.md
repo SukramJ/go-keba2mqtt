@@ -159,12 +159,18 @@ Modbus command arrives within the timeout. The bridge skips unchanged writes,
 so set `FAILSAFE_KEEPALIVE` below the wallbox's failsafe timeout: the bridge
 then re-writes the last commanded current periodically.
 
-The keepalive ends when no command has arrived for
+A stop (0 A) is repeated without a limit, until a new current is commanded. The
+keepalive of a current above 0 ends when no command has arrived for
 `FAILSAFE_KEEPALIVE_MAX_AGE` (default `600` seconds; add-on option
 `failsafe_keepalive_max_age`). The failsafe then engages one failsafe timeout
 later, so an evcc that stopped does not keep the wallbox at its last current.
 Every accepted command renews the keepalive, an unchanged one too; after it
 has ended, the next charging current starts it again.
+
+The bridge keeps the current it repeats in memory only. **After a restart of
+the bridge nothing is repeated, a stop neither, until a command comes**; the
+failsafe then engages after its timeout. Set the failsafe current to 0 if the
+wallbox must not charge without a controller.
 
 evcc sends a current only when it changes, so **a steady charge needs the
 `watchdog`** in the snippet above: it repeats the current every half `timeout`,
@@ -176,11 +182,9 @@ current does not start a wallbox that evcc or Home Assistant stopped. Set
 
 - Without the `watchdog`, a charge at a steady current drops to the failsafe
   current after the maximum age.
-- The end of the keepalive ends a stop too: with a failsafe current above 0
-  the wallbox may charge at that current once the controller is silent. Set
-  the failsafe current to 0 if it must not charge without one. An evcc
-  restarted during a stop is silent too, until it next starts a charge.
-- A current set by hand in Home Assistant or the web UI is one command. Repeat
+- A stop stays in force while evcc is down, and while a restarted evcc is
+  silent until it next starts a charge.
+- A current above 0 set by hand in Home Assistant or the web UI is one command. Repeat
   it with an automation, or set `FAILSAFE_KEEPALIVE_MAX_AGE: 0`: the keepalive
   then has no limit, and the failsafe engages only when the bridge stops.
 
