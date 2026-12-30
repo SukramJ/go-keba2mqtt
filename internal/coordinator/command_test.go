@@ -224,3 +224,82 @@ func TestTheKeepaliveNeverReplacesACommand(t *testing.T) {
 		t.Error("the keepalive was refused a free slot")
 	}
 }
+
+// keepaliveWrites counts the writes a running keepalive adds in the time of
+// several ticks.
+func (f *fixture) keepaliveWrites() int {
+	time.Sleep(60 * time.Millisecond) // a write already on its way
+	n := len(f.bank.Writes())
+	time.Sleep(200 * time.Millisecond)
+	return len(f.bank.Writes()) - n
+}
+
+// Without a command for FAILSAFE_KEEPALIVE_MAX_AGE the keepalive ends, so the
+// wallbox's own failsafe takes over. Any command renews it, one that changes
+// nothing too; once it has ended only a new charging current starts it, and
+// that one is written although the wallbox reported it before.
+func TestTheKeepaliveEndsWithoutCommands(t *testing.T) {
+	t.Parallel()
+	f := start(t, "EVCC_ENABLE: true\nREFRESH_NOW: 3600\n") // the default: 600 s
+	f.set("evcc", "maxcurrent", "10")
+	f.waitWrites(t, current(10000))
+	f.waitVal(t, f.topic("evcc", "maxcurrent"), 10)
+	f.runKeepalive(t)
+
+	f.clock.Add(int64(400 * time.Second))
+	f.set("evcc", "maxcurrent", "10")
+	time.Sleep(50 * time.Millisecond)
+	f.clock.Add(int64(400 * time.Second))
+	if f.keepaliveWrites() == 0 {
+		t.Fatal("the keepalive ended although a command came 400 s ago")
+	}
+
+	f.clock.Add(int64(201 * time.Second))
+	if n := f.keepaliveWrites(); n != 0 {
+		t.Fatalf("%d writes 601 s after the last command", n)
+	}
+
+	f.set("config", keba.KeyChargingEnabled, "true")
+	eventually(t, "the other command", func() bool {
+		return slices.Contains(f.bank.Writes(), modbustest.Write{Address: 5014, Value: 1})
+	})
+	if n := f.keepaliveWrites(); n != 0 {
+		t.Fatalf("%d writes of an ended keepalive after a command for something else", n)
+	}
+
+	n := len(f.bank.Writes())
+	f.set("evcc", "maxcurrent", "10")
+	eventually(t, "the current and its repeats", func() bool { return len(f.bank.Writes()) >= n+2 })
+	if got := f.bank.Writes()[n]; got != current(10000) {
+		t.Errorf("wrote %v, want the current again", got)
+	}
+}
+
+// 0 switches the limit off.
+func TestTheKeepaliveWithoutAMaximumAge(t *testing.T) {
+	t.Parallel()
+	f := start(t, "FAILSAFE_KEEPALIVE_MAX_AGE: 0\n")
+	f.set("now", keba.KeyChargingCurrent, "8")
+	f.waitWrites(t, current(8000))
+	f.runKeepalive(t)
+	f.clock.Add(int64(24 * time.Hour))
+	if f.keepaliveWrites() == 0 {
+		t.Error("the keepalive ended without a maximum age")
+	}
+}
+
+// After the keepalive ended, the next current is written even when it is
+// the one the wallbox reported last.
+func TestTheFirstCurrentAfterTheKeepaliveIsWritten(t *testing.T) {
+	t.Parallel()
+	f := start(t, "REFRESH_NOW: 3600\n")
+	f.set("now", keba.KeyChargingCurrent, "8")
+	f.waitWrites(t, current(8000))
+	f.waitVal(t, f.topic("now", keba.KeyChargingCurrent), 8)
+	f.clock.Add(int64(601 * time.Second))
+	if _, ok := f.c.keepaliveCurrent(); ok {
+		t.Fatal("the keepalive did not end")
+	}
+	f.set("now", keba.KeyChargingCurrent, "8")
+	f.waitWrites(t, current(8000), current(8000))
+}

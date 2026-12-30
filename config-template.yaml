@@ -68,9 +68,15 @@ HASS_BIRTH_GRACETIME: 15 # Seconds to give a starting Home Assistant before disc
 #                            # <name>/status/<serial>/evcc/... and accept its commands.
 #                            # See docs/evcc.md.
 # FAILSAFE_KEEPALIVE: 0      # Re-write the last commanded charging current every N
-#                            # seconds (0 = off) so the wallbox's EMS failsafe only
-#                            # engages when commands really stop. Must be shorter than
+#                            # seconds (0 = off) so the wallbox's EMS failsafe does not
+#                            # engage while the command stands. Must be shorter than
 #                            # the failsafe timeout set on the wallbox.
+# FAILSAFE_KEEPALIVE_MAX_AGE: 600 # End the keepalive when no command has arrived for
+#                            # N seconds, so the failsafe engages when evcc or Home
+#                            # Assistant stops. Every command renews it, an unchanged
+#                            # one too; let the controller repeat its command (evcc:
+#                            # the watchdog in docs/evcc.md). 0 = no limit: the
+#                            # failsafe then engages only when the bridge stops.
 
 # --- Web UI --------------------------------------------------------------------
 WEB_ENABLE: false # Embedded diagnostic web UI

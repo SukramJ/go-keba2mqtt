@@ -96,6 +96,7 @@ func Environment(cfg func() *config.Config, firmware func() string) func() []dia
 			diagreport.Attr{Key: "rfid_enable", Value: b(c.RFIDEnable)},
 			diagreport.Attr{Key: "evcc_enable", Value: b(c.EVCCEnable)},
 			diagreport.Attr{Key: "failsafe_keepalive", Value: c.FailsafeKeepaliveDuration().String()},
+			diagreport.Attr{Key: "failsafe_keepalive_max_age", Value: c.FailsafeKeepaliveMaxAgeDuration().String()},
 			diagreport.Attr{Key: "mqtt_tls", Value: b(c.MQTTTLS)},
 			diagreport.Attr{Key: "mqtt_tls_insecure", Value: b(c.MQTTTLSInsecure)},
 			diagreport.Attr{Key: "mqtt_login", Value: b(c.MQTTLogin != "")},

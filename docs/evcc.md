@@ -45,11 +45,11 @@ shows up in evcc. A wallbox that is starting up is reported as `A`, not
 `F`: evcc would treat `F` as an error too, and a wallbox reboot is none.
 
 The bridge writes only what changes: a command that matches what the wallbox
-already reports costs nothing, except for a stop, which is always written, and commands that arrive faster than the
-wallbox's 5-second write interval are coalesced so that only the latest one
-is written. A charging current of 0 set in Home Assistant or the web UI stays
-in force until evcc sends `enable` or a current is set there again; a
-`maxcurrent` meanwhile is only remembered.
+already reports costs nothing, except for a stop, which is always written.
+Commands that arrive faster than the wallbox's 5-second write interval are
+coalesced so that only the latest one is written. A charging current of 0 set
+in Home Assistant or the web UI stays in force until evcc sends `enable` or a
+current is set there again; a `maxcurrent` meanwhile is only remembered.
 
 ## evcc.yaml
 
@@ -79,8 +79,11 @@ chargers:
       source: mqtt
       topic: keba/set/18416854/evcc/maxcurrent
     maxcurrentmillis:
-      source: mqtt
-      topic: keba/set/18416854/evcc/maxcurrentmillis
+      source: watchdog # repeats the current, see Failsafe below
+      timeout: 60s
+      set:
+        source: mqtt
+        topic: keba/set/18416854/evcc/maxcurrentmillis
     phases1p3p:
       source: mqtt
       topic: keba/set/18416854/evcc/phases1p3p
@@ -147,13 +150,39 @@ decoded feature list as the `model` value).
   to evcc and fail the charger. Availability is `keba/connected` instead:
   `2` while the bridge reaches the wallbox, `1` when it does not, `0` when
   the bridge is down.
-- The wallbox's **EMS failsafe** (registers 1600/1602, *Failsafe current* and
-  *Failsafe timeout* in Home Assistant) applies a fallback current when no
-  Modbus command arrives within the timeout. evcc sends nothing while its
-  state does not change, and the bridge skips unchanged writes, so set
-  `FAILSAFE_KEEPALIVE` below the wallbox's failsafe timeout: the bridge then
-  re-writes the last commanded current periodically, and the failsafe
-  engages only when the bridge itself stops.
+
+## Failsafe
+
+The wallbox's **EMS failsafe** (registers 1600/1602, *Failsafe current* and
+*Failsafe timeout* in Home Assistant) applies a fallback current when no
+Modbus command arrives within the timeout. The bridge skips unchanged writes,
+so set `FAILSAFE_KEEPALIVE` below the wallbox's failsafe timeout: the bridge
+then re-writes the last commanded current periodically.
+
+The keepalive ends when no command has arrived for
+`FAILSAFE_KEEPALIVE_MAX_AGE` (default `600` seconds; add-on option
+`failsafe_keepalive_max_age`). The failsafe then engages one failsafe timeout
+later, so an evcc that stopped does not keep the wallbox at its last current.
+Every accepted command renews the keepalive, an unchanged one too; after it
+has ended, the next charging current starts it again.
+
+evcc sends a current only when it changes, so **a steady charge needs the
+`watchdog`** in the snippet above: it repeats the current every half `timeout`,
+here every 30 seconds, for as long as evcc runs. An unchanged repeat costs the
+wallbox nothing. Wrap `maxcurrentmillis`, the setter evcc uses when both are
+there; without it, wrap `maxcurrent`. `enable` needs no watchdog: the repeated
+current does not start a wallbox that evcc or Home Assistant stopped. Set
+`FAILSAFE_KEEPALIVE_MAX_AGE` to at least twice the watchdog's `timeout`.
+
+- Without the `watchdog`, a charge at a steady current drops to the failsafe
+  current after the maximum age.
+- The end of the keepalive ends a stop too: with a failsafe current above 0
+  the wallbox may charge at that current once the controller is silent. Set
+  the failsafe current to 0 if it must not charge without one. An evcc
+  restarted during a stop is silent too, until it next starts a charge.
+- A current set by hand in Home Assistant or the web UI is one command. Repeat
+  it with an automation, or set `FAILSAFE_KEEPALIVE_MAX_AGE: 0`: the keepalive
+  then has no limit, and the failsafe engages only when the bridge stops.
 
 ## The shared profile
 

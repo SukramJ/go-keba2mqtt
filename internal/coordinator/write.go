@@ -272,19 +272,21 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 }
 
 // accept notes what a command changes the moment it is taken, before it
-// waits its turn.
+// waits its turn. Every command shows that a controller is there and renews
+// the keepalive.
 //
 // A current set directly also moves evcc's side of the register
 // ([Coordinator.evccJob]): after a stop, a maxcurrent from evcc is
 // remembered and does not start the wallbox again, not even when it takes
 // the stop's place in the queue. evcc's enable does.
 func (c *Coordinator) accept(j *writeJob) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lastCommand = c.deps.Now()
 	if j.current == nil {
 		return
 	}
 	on := *j.current > 0
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !on {
 		c.unsettled[keba.KeyChargingCurrent] = true
 	}
@@ -608,7 +610,8 @@ func (c *Coordinator) phasesJob(n int) *writeJob {
 // FAILSAFE_KEEPALIVE, so the wallbox's EMS failsafe does not engage while a
 // command stands. It writes nothing until something has commanded a
 // current, and never takes the place of a command: one that is queued
-// writes the register itself.
+// writes the register itself. It ends FAILSAFE_KEEPALIVE_MAX_AGE after the
+// last command; see [Coordinator.keepaliveCurrent].
 func (c *Coordinator) keepalive(ctx context.Context) error {
 	return c.keepaliveEvery(ctx, c.deps.Cfg.FailsafeKeepaliveDuration())
 }
@@ -644,10 +647,24 @@ func (c *Coordinator) keepaliveEvery(ctx context.Context, every time.Duration) e
 }
 
 // keepaliveCurrent is the raw current the keepalive repeats, if any.
+//
+// It ends the keepalive when the last command is older than
+// FAILSAFE_KEEPALIVE_MAX_AGE: the current is forgotten, so that a later
+// command for something else does not bring it back, and the next one for the
+// current is written whatever the wallbox reported before its failsafe.
 func (c *Coordinator) keepaliveCurrent() (raw uint16, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.currentCmd == nil {
+		return 0, false
+	}
+	maxAge := c.deps.Cfg.FailsafeKeepaliveMaxAgeDuration()
+	if age := c.deps.Now().Sub(c.lastCommand); maxAge > 0 && age > maxAge {
+		c.log.Warn("coordinator.keepalive_ended",
+			slog.String("reason", "no command within FAILSAFE_KEEPALIVE_MAX_AGE; the wallbox's failsafe takes over"),
+			slog.Duration("max_age", maxAge), slog.Int("current_ma", int(*c.currentCmd)))
+		c.currentCmd = nil
+		c.unsettled[keba.KeyChargingCurrent] = true
 		return 0, false
 	}
 	return *c.currentCmd, true

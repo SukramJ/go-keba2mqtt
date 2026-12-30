@@ -37,7 +37,10 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
   mA precision), 1p/3p phase switching and RFID identification under
   `<name>/…/evcc/…` — see [docs/evcc.md](./docs/evcc.md).
 - **Failsafe keepalive** (opt-in): re-writes the commanded current so the
-  wallbox's EMS failsafe only engages when the controller really stops.
+  wallbox's EMS failsafe does not engage while a command stands. It ends when
+  no command has arrived for `FAILSAFE_KEEPALIVE_MAX_AGE` (10 minutes), so the
+  failsafe engages when the controller stops; the controller has to repeat its
+  command, see [docs/evcc.md](./docs/evcc.md#failsafe).
 - **Firmware quirk handled**: below 1.2.1 the energy registers report Wh
   instead of 0.1 Wh; the bridge reads the firmware and corrects it.
 - **Diagnostic web UI** (optional, Home Assistant Ingress-friendly), a
@@ -150,6 +153,7 @@ can be overridden by `KEBA_<KEY>`.
 | `RFID_ENABLE` | `false` | publish the RFID card UID |
 | `EVCC_ENABLE` | `false` | the evcc profile |
 | `FAILSAFE_KEEPALIVE` | `0` | re-write the commanded current every N s |
+| `FAILSAFE_KEEPALIVE_MAX_AGE` | `600` | end the keepalive N s after the last command, an unchanged one included; `0` = no limit |
 | `WEB_ENABLE`, `WEB_BIND`, `WEB_USER`, `WEB_PASSWORD` | `false`, `127.0.0.1:8080` | diagnostic web UI |
 | `WEB_ALLOWED_HOSTS` | `[]` | names the web UI is opened by, without a port; see *Who may open the web UI* |
 | `WEB_TRUSTED_PROXIES` | `[]` | addresses or CIDR prefixes of proxies that sign their users in |

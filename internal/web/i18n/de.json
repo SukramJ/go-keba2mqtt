@@ -4,6 +4,7 @@
   "cfg.evcc": "evcc-Profil",
   "cfg.hass": "Home Assistant",
   "cfg.keepalive": "Failsafe-Keepalive",
+  "cfg.keepalive_max_age": "Keepalive ohne Befehle",
   "cfg.modbus": "Modbus",
   "cfg.mqtt": "MQTT",
   "cfg.refresh_config": "Aktualisierung Konfig",
@@ -47,5 +48,6 @@
   "nav.live": "Aktuell",
   "section.evcc": "evcc-Profil",
   "section.live": "Aktuelle Werte",
-  "status.degraded": "Modbus getrennt"
+  "status.degraded": "Modbus getrennt",
+  "val.no_limit": "unbegrenzt"
 }

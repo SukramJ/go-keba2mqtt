@@ -204,6 +204,10 @@ func (a *adapter) Config() []bridgeui.Tile {
 	if c.FailsafeKeepalive > 0 {
 		keepalive = seconds("cfg.keepalive", c.FailsafeKeepalive)
 	}
+	maxAge := bridgeui.Tile{Label: "cfg.keepalive_max_age", Text: "val.no_limit"}
+	if c.KeepaliveMaxAge > 0 {
+		maxAge = seconds("cfg.keepalive_max_age", c.KeepaliveMaxAge)
+	}
 	return []bridgeui.Tile{
 		{Label: "cfg.modbus", Value: c.ModbusIP + ":" + strconv.Itoa(c.ModbusPort), Sub: "Unit " + strconv.Itoa(c.ModbusUnitID)},
 		{Label: "cfg.mqtt", Value: c.MQTTServer + ":" + strconv.Itoa(c.MQTTPort), Sub: c.MQTTTopic},
@@ -214,6 +218,7 @@ func (a *adapter) Config() []bridgeui.Tile {
 		onOff("cfg.evcc", c.EVCCEnable, "val.active"),
 		onOff("cfg.rfid", c.RFIDEnable, "val.active"),
 		keepalive,
+		maxAge,
 		onOff("cfg.debug", c.Debug, "val.on"),
 	}
 }

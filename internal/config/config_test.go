@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeEnv struct{ vars map[string]string }
@@ -45,6 +46,9 @@ func TestDefaultsFollowTheSpec(t *testing.T) {
 	}
 	if c.RFIDEnable || c.EVCCEnable || c.FailsafeKeepalive != 0 || c.HASSEnable || c.WebEnable {
 		t.Error("an opt-in feature is on by default")
+	}
+	if c.FailsafeKeepaliveMaxAgeDuration() != 10*time.Minute {
+		t.Errorf("keepalive maximum age %v, want 10m", c.FailsafeKeepaliveMaxAgeDuration())
 	}
 	if !c.MQTTMaintenance || c.MQTTStatsInterval != 60 || c.HASSBaseTopic != "homeassistant" {
 		t.Errorf("maintenance/hass defaults: %v/%d/%q", c.MQTTMaintenance, c.MQTTStatsInterval, c.HASSBaseTopic)
@@ -149,6 +153,32 @@ func TestValidationAggregates(t *testing.T) {
 	for _, want := range []string{"MODBUS_IP", "MQTT_SERVER", "MODBUS_PORT", "LANGUAGE", "MQTT_TOPIC", "FAILSAFE_KEEPALIVE"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %s in %v", want, v.Issues)
+		}
+	}
+}
+
+func TestFailsafeKeepaliveMaxAge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		yaml string
+		want int // -1: refused
+	}{
+		{"FAILSAFE_KEEPALIVE: 30\n", 600},
+		{"FAILSAFE_KEEPALIVE: 600\n", 600},
+		{"FAILSAFE_KEEPALIVE: 30\nFAILSAFE_KEEPALIVE_MAX_AGE: 0\n", 0},
+		{"FAILSAFE_KEEPALIVE: 30\nFAILSAFE_KEEPALIVE_MAX_AGE: 30\n", 30},
+		{"FAILSAFE_KEEPALIVE: 30\nFAILSAFE_KEEPALIVE_MAX_AGE: 29\n", -1},
+		{"FAILSAFE_KEEPALIVE_MAX_AGE: -1\n", -1},
+		{"FAILSAFE_KEEPALIVE_MAX_AGE: 86401\n", -1},
+	} {
+		c, err := Load(strings.NewReader(minimumYAML+tc.yaml), nil)
+		switch {
+		case tc.want < 0:
+			if err == nil || !strings.Contains(err.Error(), "FAILSAFE_KEEPALIVE_MAX_AGE") {
+				t.Errorf("%q: err = %v, want it to name the key", tc.yaml, err)
+			}
+		case err != nil || c.FailsafeKeepaliveMaxAge != tc.want:
+			t.Errorf("%q: %+v, %v, want %d", tc.yaml, c, err, tc.want)
 		}
 	}
 }

@@ -98,6 +98,10 @@ func Validate(c *Config) error {
 		add("FAILSAFE_KEEPALIVE must be 0 (off) or %d..600 seconds, got %d",
 			c.ModbusWriteInterval, c.FailsafeKeepalive)
 	}
+	// A maximum age below the keepalive would end it before its first write.
+	if c.FailsafeKeepaliveMaxAge != 0 && (c.FailsafeKeepaliveMaxAge < c.FailsafeKeepalive || c.FailsafeKeepaliveMaxAge < 0 || c.FailsafeKeepaliveMaxAge > 86400) {
+		add("FAILSAFE_KEEPALIVE_MAX_AGE must be 0 (no limit) or from FAILSAFE_KEEPALIVE to 86400 seconds, got %d", c.FailsafeKeepaliveMaxAge)
+	}
 
 	// --- Web UI ---
 	if c.WebEnable {
