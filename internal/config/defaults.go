@@ -28,6 +28,11 @@ const (
 	DefaultRefreshConfig = 60
 	DefaultRefreshStatic = 3600
 
+	// DefaultFailsafeKeepaliveMaxAge is the longest failsafe timeout the
+	// P40 can be set to (register 5018, 5..600 s): the bridge covers for a
+	// silent controller no longer than the wallbox itself could.
+	DefaultFailsafeKeepaliveMaxAge = 600 // s
+
 	DefaultWebBind  = "127.0.0.1:8080"
 	DefaultLanguage = "en"
 )
@@ -86,6 +91,9 @@ func applyDefaults(c *Config, raw map[string]any) {
 	}
 	if !has("REFRESH_STATIC") {
 		c.RefreshStatic = DefaultRefreshStatic
+	}
+	if !has("FAILSAFE_KEEPALIVE_MAX_AGE") {
+		c.FailsafeKeepaliveMaxAge = DefaultFailsafeKeepaliveMaxAge
 	}
 	if c.WebBind == "" {
 		c.WebBind = DefaultWebBind

@@ -79,6 +79,7 @@ func (c *Coordinator) Config() state.ConfigView {
 		RFIDEnable:          cfg.RFIDEnable,
 		EVCCEnable:          cfg.EVCCEnable,
 		FailsafeKeepalive:   cfg.FailsafeKeepalive,
+		KeepaliveMaxAge:     cfg.FailsafeKeepaliveMaxAge,
 		Debug:               cfg.Debug,
 		Language:            cfg.Language,
 	}

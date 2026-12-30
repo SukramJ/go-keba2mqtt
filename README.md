@@ -26,7 +26,8 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
 - **Writes, paced and idempotent**: the P40 takes one request per 0.5 s and
   one write per 5 s. Every caller (polling, Home Assistant, evcc, web UI) goes
   through one gate that enforces both; a command the wallbox already reports
-  is not written again, and a burst of commands collapses to the last one.
+  is not written again (a stop always is), and a burst of commands collapses
+  to the last one.
 - **Home Assistant discovery** as one retained device document: sensors,
   numbers (current limit, energy limit, failsafe), selects (phases, phase
   switching source), a switch (enable station) and buttons (unlock plug,
@@ -36,7 +37,11 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
   mA precision), 1p/3p phase switching and RFID identification under
   `<name>/…/evcc/…` — see [docs/evcc.md](./docs/evcc.md).
 - **Failsafe keepalive** (opt-in): re-writes the commanded current so the
-  wallbox's EMS failsafe only engages when the controller really stops.
+  wallbox's EMS failsafe does not engage while a command stands. A stop is
+  repeated without a limit; a current above 0 only until no command has arrived
+  for `FAILSAFE_KEEPALIVE_MAX_AGE` (10 minutes), so the failsafe engages when
+  the controller stops. The controller has to repeat its command, see
+  [docs/evcc.md](./docs/evcc.md#failsafe).
 - **Firmware quirk handled**: below 1.2.1 the energy registers report Wh
   instead of 0.1 Wh; the bridge reads the firmware and corrects it.
 - **Diagnostic web UI** (optional, Home Assistant Ingress-friendly), a
@@ -149,6 +154,7 @@ can be overridden by `KEBA_<KEY>`.
 | `RFID_ENABLE` | `false` | publish the RFID card UID |
 | `EVCC_ENABLE` | `false` | the evcc profile |
 | `FAILSAFE_KEEPALIVE` | `0` | re-write the commanded current every N s |
+| `FAILSAFE_KEEPALIVE_MAX_AGE` | `600` | end the keepalive of a current above 0 N s after the last command, an unchanged one included; `0` = no limit. A stop has none |
 | `WEB_ENABLE`, `WEB_BIND`, `WEB_USER`, `WEB_PASSWORD` | `false`, `127.0.0.1:8080` | diagnostic web UI |
 | `WEB_ALLOWED_HOSTS` | `[]` | names the web UI is opened by, without a port; see *Who may open the web UI* |
 | `WEB_TRUSTED_PROXIES` | `[]` | addresses or CIDR prefixes of proxies that sign their users in |

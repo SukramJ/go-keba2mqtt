@@ -5,14 +5,17 @@ package evcc
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/SukramJ/go-keba2mqtt/internal/config"
 	"github.com/SukramJ/go-keba2mqtt/internal/hass"
 )
 
@@ -54,9 +57,25 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 		set[hass.CommandTopic("keba", serial, Group, k)] = true
 	}
 
-	var setters []string
+	var setters, repeated []string
 	read := map[string]bool{}
 	check := func(field string, src map[string]any) {
+		if src["source"] == "watchdog" {
+			// evcc's watchdog plugin repeats the setter in `set` every
+			// timeout/2. A `reset` value would not be repeated.
+			d, err := time.ParseDuration(fmt.Sprint(src["timeout"]))
+			if err != nil || d <= 0 {
+				t.Errorf("%s: watchdog timeout %v: %v", field, src["timeout"], err)
+			}
+			if maxAge := config.DefaultFailsafeKeepaliveMaxAge * time.Second; 2*d > maxAge {
+				t.Errorf("%s: watchdog timeout %v, want at most half of FAILSAFE_KEEPALIVE_MAX_AGE (%v)", field, d, maxAge)
+			}
+			if _, ok := src["reset"]; ok {
+				t.Errorf("%s: the watchdog must repeat every value", field)
+			}
+			src, _ = src["set"].(map[string]any)
+			repeated = append(repeated, field)
+		}
 		if src["source"] != "mqtt" {
 			t.Errorf("%s: source %v, want mqtt", field, src["source"])
 		}
@@ -104,6 +123,12 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 		if k != KeyMaxCurrent && !read[k] {
 			t.Errorf("snippet does not read the published status %q", k)
 		}
+	}
+
+	// The setter evcc uses when both current setters are there; nothing else
+	// renews the failsafe keepalive while the current is steady.
+	if !slices.Equal(repeated, []string{CmdMaxCurrentMillis}) {
+		t.Errorf("repeated setters %v, want %s", repeated, CmdMaxCurrentMillis)
 	}
 
 	slices.Sort(setters)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,9 +172,55 @@ type fixture struct {
 	broker *stubMQTT
 	bank   *modbustest.Bank
 	cfg    *config.Config
+	// clock is added to the time the coordinator sees, in nanoseconds.
+	clock *atomic.Int64
 }
 
 func start(t *testing.T, extraYAML string) *fixture {
+	t.Helper()
+	return startWith(t, extraYAML, nil)
+}
+
+// faultyDevice is the paced wallbox with hooks before a write and a read:
+// a hook that returns an error is what the caller gets, one that blocks holds
+// the request. A nil hook lets everything through.
+type faultyDevice struct {
+	*keba.Device
+
+	write func(d *keba.Device, reg *keba.Register, v uint16) (handled bool, err error)
+	read  func(it *keba.Item) error
+}
+
+func (d *faultyDevice) WriteRegister(ctx context.Context, reg *keba.Register, v uint16) error {
+	if d.write != nil {
+		if handled, err := d.write(d.Device, reg, v); handled {
+			return err
+		}
+	}
+	return d.Device.WriteRegister(ctx, reg, v)
+}
+
+func (d *faultyDevice) ReadItems(ctx context.Context, items []*keba.Item, firmware uint32) keba.Reading {
+	r := d.Device.ReadItems(ctx, items, firmware)
+	if d.read == nil {
+		return r
+	}
+	for _, it := range items {
+		if it.Read == nil {
+			continue
+		}
+		if err := d.read(it); err != nil {
+			delete(r.Values, it.Key)
+			delete(r.Raw, it.Read.Address)
+			r.Failed[it.Read.Address] = err
+			r.Errs = append(r.Errs, err)
+		}
+	}
+	return r
+}
+
+// startWith is start with a wallbox tweak may change before the first request.
+func startWith(t *testing.T, extraYAML string, tweak func(*faultyDevice, *modbustest.Bank)) *fixture {
 	t.Helper()
 	if !strings.Contains(extraYAML, "REFRESH_NOW") {
 		extraYAML += "REFRESH_NOW: 1\n"
@@ -188,6 +235,11 @@ HASS_BIRTH_GRACETIME: 0
 		t.Fatal(err)
 	}
 	bank, cl := sim(t)
+	device := &faultyDevice{Device: keba.NewDevice(cl, keba.WithIntervals(time.Millisecond, 20*time.Millisecond))}
+	if tweak != nil {
+		tweak(device, bank)
+	}
+	clock := &atomic.Int64{}
 	broker := newStubMQTT()
 	log := slog.New(slog.DiscardHandler)
 	haCfg := HARuntimeConfig(cfg, log)
@@ -196,9 +248,10 @@ HASS_BIRTH_GRACETIME: 0
 	c := New(Deps{
 		Cfg:          cfg,
 		Catalog:      keba.NewCatalog(cfg.RFIDEnable),
-		Device:       keba.NewDevice(cl, keba.WithIntervals(time.Millisecond, 20*time.Millisecond)),
+		Device:       device,
 		MQTT:         broker,
 		Logger:       log,
+		Now:          func() time.Time { return time.Now().Add(time.Duration(clock.Load())) },
 		NewHARuntime: newRT,
 		StatePlane: publisher.StateFor(rt, publisher.StateConfig{
 			QoS:            StateQoS,
@@ -217,7 +270,7 @@ HASS_BIRTH_GRACETIME: 0
 			t.Errorf("Run: %v", err)
 		}
 	})
-	f := &fixture{c: c, broker: broker, bank: bank, cfg: cfg}
+	f := &fixture{c: c, broker: broker, bank: bank, cfg: cfg, clock: clock}
 	f.waitVal(t, f.topic("now", keba.KeyChargingState), "Charging")
 	return f
 }
@@ -331,13 +384,15 @@ func TestOptimisticAndActionItems(t *testing.T) {
 		modbustest.Write{Address: 5010, Value: 550},
 		modbustest.Write{Address: 5014, Value: 0},
 		modbustest.Write{Address: 5012, Value: 0})
-	// An action repeats; an optimistic value does not.
+	// An action repeats, and so does a value the wallbox has no read
+	// register for: nothing tells whether it still holds it.
 	f.set("config", keba.KeyChargingEnabled, "false")
 	f.set("config", keba.KeyUnlockPlug, "PRESS")
 	f.waitWrites(t,
 		modbustest.Write{Address: 5010, Value: 550},
 		modbustest.Write{Address: 5014, Value: 0},
 		modbustest.Write{Address: 5012, Value: 0},
+		modbustest.Write{Address: 5014, Value: 0},
 		modbustest.Write{Address: 5012, Value: 0})
 }
 

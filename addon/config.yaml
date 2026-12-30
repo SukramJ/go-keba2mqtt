@@ -72,6 +72,7 @@ options:
   rfid_enable: false
   evcc_enable: false
   failsafe_keepalive: 0
+  failsafe_keepalive_max_age: 600
   language: en
   web_enable: true
   debug: false
@@ -97,6 +98,7 @@ schema:
   rfid_enable: bool
   evcc_enable: bool
   failsafe_keepalive: int(0,600)
+  failsafe_keepalive_max_age: int(0,86400)
   language: "list(en|de)"
   web_enable: bool
   web_user: "str?"

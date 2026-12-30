@@ -95,7 +95,9 @@ type ConfigView struct {
 	RFIDEnable          bool   `json:"rfid_enable"`
 	EVCCEnable          bool   `json:"evcc_enable"`
 	FailsafeKeepalive   int    `json:"failsafe_keepalive"`
-	Debug               bool   `json:"debug"`
+	// KeepaliveMaxAge is FAILSAFE_KEEPALIVE_MAX_AGE, 0 = no limit.
+	KeepaliveMaxAge int  `json:"failsafe_keepalive_max_age"`
+	Debug           bool `json:"debug"`
 	// Language is the UI / HA display language ("en"/"de"). The
 	// dashboard picks its translations and locale by it.
 	Language string `json:"language"`

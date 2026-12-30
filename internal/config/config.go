@@ -99,9 +99,14 @@ type Config struct {
 	// `<name>/status/<serial>/evcc/…` and routes its commands.
 	EVCCEnable bool `yaml:"EVCC_ENABLE"`
 	// FailsafeKeepalive re-writes the last commanded charging current
-	// every N seconds (0 = off), so the wallbox's EMS failsafe only
-	// engages when this bridge — or whatever commands it — really stops.
+	// every N seconds (0 = off), so the wallbox's EMS failsafe does not
+	// engage while the command stands.
 	FailsafeKeepalive int `yaml:"FAILSAFE_KEEPALIVE"`
+	// FailsafeKeepaliveMaxAge ends the keepalive of a current above 0 when no command has
+	// arrived for N seconds, an unchanged one included, so the wallbox's
+	// failsafe engages when the controller stops too (0 = no limit). A
+	// stop is repeated without a limit.
+	FailsafeKeepaliveMaxAge int `yaml:"FAILSAFE_KEEPALIVE_MAX_AGE"`
 
 	// --- Web UI ---
 	WebEnable   bool   `yaml:"WEB_ENABLE"`
@@ -251,4 +256,10 @@ func (c *Config) RefreshStaticDuration() time.Duration {
 // FailsafeKeepaliveDuration returns FailsafeKeepalive as a duration.
 func (c *Config) FailsafeKeepaliveDuration() time.Duration {
 	return time.Duration(c.FailsafeKeepalive) * time.Second
+}
+
+// FailsafeKeepaliveMaxAgeDuration returns FailsafeKeepaliveMaxAge as a
+// duration.
+func (c *Config) FailsafeKeepaliveMaxAgeDuration() time.Duration {
+	return time.Duration(c.FailsafeKeepaliveMaxAge) * time.Second
 }

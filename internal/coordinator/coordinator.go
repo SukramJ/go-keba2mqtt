@@ -170,16 +170,29 @@ type Coordinator struct {
 	// value per read register address.
 	values map[string]any
 	raw    map[uint16]uint32
-	// written is the last raw value written per item key.
+	// written is the last raw value the wallbox acknowledged per item key.
 	written map[string]uint16
+	// unsettled marks the items whose next command is written whatever the
+	// wallbox reported last: a write without an answer, a stop on its way, or
+	// a current whose keepalive ended (the failsafe may have changed it).
+	//
+	// The value numbers the mark, so that the answer to an earlier write does
+	// not clear one set meanwhile; see unsettle.
+	unsettled   map[string]uint64
+	unsettleSeq uint64
 	// evccEnabled / evccCurrent are evcc's charger state: whether
 	// charging is enabled, and the current (A) it should run at when it
-	// is. Each is nil until evcc first says; see evccTarget.
+	// is. Each is nil until evcc first says; see evccTarget. A current set
+	// directly moves evccEnabled too; see accept.
 	evccEnabled *bool
 	evccCurrent *float64
-	// currentCmd is the last raw value written to register 5004, for the
-	// failsafe keepalive. Nil until something commands a current.
+	// currentCmd is the raw value the last command wanted in register 5004,
+	// for the failsafe keepalive. Nil until something commands a current,
+	// so also after a restart: it is kept in memory only.
 	currentCmd *uint16
+	// lastCommand is when the last command was accepted, whatever it was
+	// for: the sign of life FAILSAFE_KEEPALIVE_MAX_AGE counts from.
+	lastCommand time.Time
 	// unmappedSeen logs an unmapped enum code once, not every poll.
 	unmappedSeen map[string]struct{}
 
@@ -238,6 +251,7 @@ func New(d Deps) *Coordinator {
 		values:     map[string]any{},
 		raw:        map[uint16]uint32{},
 		written:    map[string]uint16{},
+		unsettled:  map[string]uint64{},
 		writes:     newWriteQueue(32),
 		hassStatus: rt.BirthTopic(),
 	}

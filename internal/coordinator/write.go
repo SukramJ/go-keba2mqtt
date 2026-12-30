@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,9 @@ type writeJob struct {
 	// desc is the log label ("charging_current=16").
 	desc string
 	run  func(ctx context.Context) error
+	// current is the raw charging current the command asks for, on a job
+	// for the item that sets it; nil on every other job.
+	current *uint16
 	// item is the catalog item the job ends on, for the read-back of a
 	// failed command's report.
 	item *keba.Item
@@ -104,6 +108,25 @@ func (q *writeQueue) push(j *writeJob) (replaced, dropped *writeJob) {
 	return replaced, dropped
 }
 
+// pushFree queues j only while no job for its target is queued: a keepalive
+// must not take the place of a command.
+func (q *writeQueue) pushFree(j *writeJob) bool {
+	q.mu.Lock()
+	_, taken := q.jobs[j.target]
+	if taken || len(q.order) >= q.limit {
+		q.mu.Unlock()
+		return false
+	}
+	q.order = append(q.order, j.target)
+	q.jobs[j.target] = j
+	q.mu.Unlock()
+	select {
+	case q.signal <- struct{}{}:
+	default:
+	}
+	return true
+}
+
 func (q *writeQueue) pop() *writeJob {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -134,7 +157,7 @@ func (c *Coordinator) enqueue(j *writeJob) {
 	if dropped != nil {
 		c.log.Warn(diag.EventQueueFullDrop, slog.String("dropped", dropped.desc))
 		dropped.done(ErrWriteQueueFull)
-		c.reportRefusal(dropped.topic, dropped.payload, &diag.Refusal{Event: diag.EventQueueFullDrop, Cause: ErrWriteQueueFull})
+		c.reportRefusal(dropped.topic, dropped.topic, dropped.payload, &diag.Refusal{Event: diag.EventQueueFullDrop, Cause: ErrWriteQueueFull})
 	}
 }
 
@@ -207,6 +230,24 @@ func isTransient(err error) bool {
 
 // --- inbound `set` ----------------------------------------------------------
 
+const (
+	// maxSetText is the longest value a command may carry, in bytes. The
+	// longest one an item takes is an option's label (under 20 bytes) or a
+	// number; 64 leaves room for any spelling of one.
+	maxSetText = 64
+	// maxLogTopic is how much of a command's topic is logged and reported.
+	maxLogTopic = 256
+)
+
+// clip cuts s to at most n bytes for the log, marking the cut.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	const mark = "…"
+	return strings.ToValidUTF8(s[:n-len(mark)], "") + mark
+}
+
 // onSet handles one routed `<name>/set/<serial>/<group>/<key>` publish.
 // A command for another serial belongs to a sibling instance on the same
 // broker and is ignored.
@@ -216,48 +257,85 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 		return
 	}
 	group, key := cmd.Wildcards[1], cmd.Wildcards[2]
-	if v.Structured() {
-		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
-			slog.String("payload", string(cmd.Payload)), slog.String("err", "structured payload, this item takes a plain value"))
-		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{
-			Event: diag.EventSetRejected, Cause: fmt.Errorf("%w: structured payload, this item takes a plain value", keba.ErrValue),
-		})
-		return
+	// The topic and the payload are a peer's and of any length: from here on
+	// only a cut of them is logged or kept.
+	topic, payload := clip(cmd.Topic, maxLogTopic), clip(string(cmd.Payload), maxSetText)
+	it := c.deps.Catalog.Item(key)
+	var known bool
+	if group == evcc.Group {
+		known = slices.Contains(evcc.Commands, key)
+	} else {
+		known = it != nil && string(it.Group) == group
 	}
 	var (
 		j   *writeJob
 		err error
 	)
-	if group == evcc.Group {
+	switch {
+	case !known:
+		err = fmt.Errorf("%w: %s/%s", keba.ErrUnknownItem, clip(group, maxSetText), clip(key, maxSetText))
+	case v.Structured():
+		err = fmt.Errorf("%w: structured payload, this item takes a plain value", keba.ErrValue)
+	case len(v.Text) > maxSetText:
+		err = fmt.Errorf("%w: %d bytes, a value has at most %d", keba.ErrValue, len(v.Text), maxSetText)
+	case group == evcc.Group:
 		j, err = c.evccJob(key, v.Text)
-	} else {
-		it := c.deps.Catalog.Item(key)
-		if it == nil || string(it.Group) != group {
-			err = fmt.Errorf("%w: %s/%s", keba.ErrUnknownItem, group, key)
-		} else {
-			j, err = c.itemJob(it, v.Text, false)
-		}
+	default:
+		j, err = c.itemJob(it, v.Text)
 	}
 	if err != nil {
-		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
-			slog.String("payload", string(cmd.Payload)), slog.String("err", err.Error()))
-		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{Event: diag.EventSetRejected, Cause: err})
+		c.log.Warn(diag.EventSetRejected, slog.String("topic", topic),
+			slog.String("payload", payload), slog.String("err", err.Error()))
+		subject := topic
+		if !known {
+			subject = "" // unknown topics count as one
+		}
+		c.reportRefusal(subject, topic, payload, &diag.Refusal{Event: diag.EventSetRejected, Cause: err})
 		return
 	}
-	j.topic, j.payload = cmd.Topic, string(cmd.Payload)
+	j.topic, j.payload = topic, payload
+	c.accept(j)
 	c.enqueue(j)
+}
+
+// accept notes what a command changes the moment it is taken, before it
+// waits its turn. Every command shows that a controller is there and renews
+// the keepalive.
+//
+// A current set directly also moves evcc's side of the register
+// ([Coordinator.evccJob]): after a stop, a maxcurrent from evcc is
+// remembered and does not start the wallbox again, not even when it takes
+// the stop's place in the queue. evcc's enable does.
+func (c *Coordinator) accept(j *writeJob) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lastCommand = c.deps.Now()
+	if j.current == nil {
+		return
+	}
+	on := *j.current > 0
+	if !on {
+		c.unsettle(keba.KeyChargingCurrent)
+	}
+	if !on || c.evccEnabled != nil {
+		c.evccEnabled = &on
+	}
 }
 
 // Write is the web UI's synchronous write: it waits for the outcome.
 func (c *Coordinator) Write(ctx context.Context, key, value string) error {
 	it := c.deps.Catalog.Item(key)
 	if it == nil {
-		return fmt.Errorf("%w: %s", keba.ErrUnknownItem, key)
+		return fmt.Errorf("%w: %s", keba.ErrUnknownItem, clip(key, maxSetText))
 	}
-	j, err := c.itemJob(it, value, false)
+	if len(value) > maxSetText {
+		return fmt.Errorf("%w: %d bytes, a value has at most %d", keba.ErrValue, len(value), maxSetText)
+	}
+	j, err := c.itemJob(it, value)
 	if err != nil {
 		return err
 	}
+	c.accept(j)
 	if !c.writeWorkerUp.Load() {
 		return j.run(ctx)
 	}
@@ -271,9 +349,8 @@ func (c *Coordinator) Write(ctx context.Context, key, value string) error {
 	}
 }
 
-// itemJob parses a command for a device item into a job. force skips
-// the idempotency check (the failsafe keepalive must reach the device).
-func (c *Coordinator) itemJob(it *keba.Item, text string, force bool) (*writeJob, error) {
+// itemJob parses a command for a device item into a job.
+func (c *Coordinator) itemJob(it *keba.Item, text string) (*writeJob, error) {
 	if c.ident.Load() == nil {
 		return nil, ErrNotReady
 	}
@@ -316,36 +393,52 @@ func (c *Coordinator) itemJob(it *keba.Item, text string, force bool) (*writeJob
 	if err != nil {
 		return nil, err
 	}
-	return &writeJob{
+	j := &writeJob{
 		target: strconv.Itoa(int(it.Write.Address)),
 		desc:   fmt.Sprintf("%s=%s", it.Key, text),
 		item:   it,
 		run: func(ctx context.Context) error {
-			return c.writeItem(ctx, it, raw, state, force)
+			return c.writeItem(ctx, it, raw, state, false)
 		},
-	}, nil
+	}
+	if it.Write == keba.RegSetChargingCurrent {
+		j.current = &raw
+		j.run = func(ctx context.Context) error { return c.writeCurrent(ctx, it, raw) }
+	}
+	return j, nil
 }
 
-// writeItem writes one raw value, unless the wallbox already reports it,
-// then refreshes what the write changed.
+// writeCurrent runs a command that sets the charging current. From here on
+// raw is the current the keepalive repeats, whether the wallbox takes the
+// write or not: a stop that got lost must not leave the current before it in
+// force, and is repeated instead.
+func (c *Coordinator) writeCurrent(ctx context.Context, cur *keba.Item, raw uint16) error {
+	c.mu.Lock()
+	c.currentCmd = &raw
+	c.mu.Unlock()
+	return c.writeItem(ctx, cur, raw, nil, false)
+}
+
+// writeItem writes one raw value, unless the wallbox already holds it,
+// then refreshes what the write changed. force skips that check (the
+// failsafe keepalive must reach the device).
 func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, state any, force bool) error {
 	if !force && c.alreadyAt(it, raw) {
-		if it.Write == keba.RegSetChargingCurrent {
-			// Still the commanded current, for the keepalive.
-			c.mu.Lock()
-			c.currentCmd = &raw
-			c.mu.Unlock()
-		}
 		c.log.Debug("coordinator.write_skipped_unchanged", slog.String("item", it.Key), slog.Int("raw", int(raw)))
 		return nil
 	}
+	// Without an answer the wallbox may have taken the value or not, so the
+	// item stays unsettled until a write is acknowledged.
+	c.mu.Lock()
+	mark := c.unsettle(it.Key)
+	c.mu.Unlock()
 	if err := c.deps.Device.WriteRegister(ctx, it.Write, raw); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.written[it.Key] = raw
-	if it.Write == keba.RegSetChargingCurrent {
-		c.currentCmd = &raw
+	if c.unsettled[it.Key] == mark {
+		delete(c.unsettled, it.Key)
 	}
 	c.mu.Unlock()
 	if it.Optimistic && state != nil {
@@ -358,21 +451,37 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 	return nil
 }
 
+// unsettle marks an item so that its next command is written, and returns the
+// mark. Callers hold c.mu.
+func (c *Coordinator) unsettle(key string) uint64 {
+	c.unsettleSeq++
+	c.unsettled[key] = c.unsettleSeq
+	return c.unsettleSeq
+}
+
 // alreadyAt reports whether the wallbox already holds raw for it: its
-// read register reports the matching value, or — for a write-only item
-// — this process wrote exactly raw last. Actions are never skipped.
+// read register reported the matching value last, and nothing says that
+// report is behind — no write without an answer, no stop waiting to be
+// written, no other value written by this process since. The last matters
+// because a report can lag: a poll reads its registers over seconds, and a
+// refresh right after a write may still see the old value.
+//
+// An item without a read register is always written: something else may
+// have changed it, and nothing would tell. So is an action.
 //
 // It is what makes repeated commands free: each write the P40 takes
 // costs 5 s of the write interval.
 func (c *Coordinator) alreadyAt(it *keba.Item, raw uint16) bool {
-	if it.Kind == keba.KindAction {
+	if it.Kind == keba.KindAction || it.Read == nil {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if it.Read == nil {
-		last, ok := c.written[it.Key]
-		return ok && last == raw
+	if _, ok := c.unsettled[it.Key]; ok {
+		return false
+	}
+	if last, ok := c.written[it.Key]; ok && last != raw {
+		return false
 	}
 	cur, ok := c.raw[it.Read.Address]
 	if !ok {
@@ -412,6 +521,9 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 		}
 		c.mu.Lock()
 		c.evccEnabled = &on
+		if !on {
+			c.unsettle(cur.Key)
+		}
 		c.mu.Unlock()
 	case evcc.CmdMaxCurrent, evcc.CmdMaxCurrentMillis:
 		f, err := evcc.ParseCurrent(text)
@@ -440,6 +552,11 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 		run: func(ctx context.Context) error {
 			on, amps, err := c.evccTarget(ctx, cur)
 			if err != nil {
+				// A command came and its current is not known: the one
+				// before it is no longer the commanded one.
+				c.mu.Lock()
+				c.currentCmd = nil
+				c.mu.Unlock()
 				return err
 			}
 			if !on {
@@ -449,7 +566,7 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 			if err != nil {
 				return err
 			}
-			return c.writeItem(ctx, cur, raw, nil, false)
+			return c.writeCurrent(ctx, cur, raw)
 		},
 	}, nil
 }
@@ -460,13 +577,17 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 var errCurrentUnknown = errors.New("coordinator: charging current limit not known yet")
 
 // evccTarget resolves evcc's charger state at the moment the job runs.
-// What evcc has said wins; what it has not said yet is taken from the
-// wallbox — enabled when a current is set, at that current (or the 6 A
+// Disabled needs nothing else, so a stop never waits for a read. What evcc
+// has said wins; what it has not said yet is taken from the wallbox — enabled when a current is set, at that current (or the 6 A
 // minimum). Register 1100 is read first when no poll has reported it:
 // guessing "disabled" from a missing value would stop a charging car the
 // moment evcc sends its first maxcurrent after a restart.
 func (c *Coordinator) evccTarget(ctx context.Context, cur *keba.Item) (on bool, amps float64, err error) {
 	c.mu.Lock()
+	if c.evccEnabled != nil && !*c.evccEnabled {
+		c.mu.Unlock()
+		return false, 0, nil
+	}
 	_, known := c.raw[keba.RegMaxChargingCurrent.Address]
 	needWallbox := c.evccEnabled == nil || c.evccCurrent == nil
 	c.mu.Unlock()
@@ -526,10 +647,12 @@ func (c *Coordinator) phasesJob(n int) *writeJob {
 }
 
 // keepalive re-writes the last commanded charging current every
-// FAILSAFE_KEEPALIVE, so the wallbox's EMS failsafe engages only when
-// the commands really stop. It writes nothing until something has
-// commanded a current, and never adds a write while one for the same
-// register is already queued.
+// FAILSAFE_KEEPALIVE, so the wallbox's EMS failsafe does not engage while a
+// command stands. It writes nothing until something has commanded a
+// current, and never takes the place of a command: one that is queued
+// writes the register itself. A current above 0 ends
+// FAILSAFE_KEEPALIVE_MAX_AGE after the last command, a stop does not; see
+// [Coordinator.keepaliveCurrent].
 func (c *Coordinator) keepalive(ctx context.Context) error {
 	return c.keepaliveEvery(ctx, c.deps.Cfg.FailsafeKeepaliveDuration())
 }
@@ -545,20 +668,50 @@ func (c *Coordinator) keepaliveEvery(ctx context.Context, every time.Duration) e
 			return nil
 		case <-tick.C:
 		}
-		c.mu.Lock()
-		cmd := c.currentCmd
-		c.mu.Unlock()
-		if cmd == nil || !c.deps.Device.IsConnected() || c.writes.has(target) {
+		if _, ok := c.keepaliveCurrent(); !ok || !c.deps.Device.IsConnected() {
 			continue
 		}
-		raw := *cmd
-		c.enqueue(&writeJob{
+		c.writes.pushFree(&writeJob{
 			target: target,
-			desc:   fmt.Sprintf("keepalive %s=%d mA", cur.Key, raw),
+			desc:   "keepalive " + cur.Key,
 			item:   cur,
 			run: func(ctx context.Context) error {
+				// Read now, not at the tick: a command may have run since.
+				raw, ok := c.keepaliveCurrent()
+				if !ok || c.writes.has(target) {
+					return nil
+				}
 				return c.writeItem(ctx, cur, raw, nil, true)
 			},
 		})
 	}
+}
+
+// keepaliveCurrent is the raw current the keepalive repeats, if any.
+//
+// A stop is repeated until a new current is commanded: ending it would let
+// the wallbox charge at its failsafe current. For a current above 0 it ends
+// the keepalive when the last command is older than
+// FAILSAFE_KEEPALIVE_MAX_AGE: the current is forgotten, so that a later
+// command for something else does not bring it back, and the next one for the
+// current is written whatever the wallbox reported before its failsafe.
+func (c *Coordinator) keepaliveCurrent() (raw uint16, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.currentCmd == nil {
+		return 0, false
+	}
+	if *c.currentCmd == 0 {
+		return 0, true
+	}
+	maxAge := c.deps.Cfg.FailsafeKeepaliveMaxAgeDuration()
+	if age := c.deps.Now().Sub(c.lastCommand); maxAge > 0 && age > maxAge {
+		c.log.Warn("coordinator.keepalive_ended",
+			slog.String("reason", "no command within FAILSAFE_KEEPALIVE_MAX_AGE; the wallbox's failsafe takes over"),
+			slog.Duration("max_age", maxAge), slog.Int("current_ma", int(*c.currentCmd)))
+		c.currentCmd = nil
+		c.unsettle(keba.KeyChargingCurrent)
+		return 0, false
+	}
+	return *c.currentCmd, true
 }

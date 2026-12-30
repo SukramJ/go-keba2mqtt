@@ -99,7 +99,8 @@ fi
 KEBA_RFID_ENABLE="$(bashio::config 'rfid_enable')"
 KEBA_EVCC_ENABLE="$(bashio::config 'evcc_enable')"
 KEBA_FAILSAFE_KEEPALIVE="$(bashio::config 'failsafe_keepalive')"
-export KEBA_RFID_ENABLE KEBA_EVCC_ENABLE KEBA_FAILSAFE_KEEPALIVE
+KEBA_FAILSAFE_KEEPALIVE_MAX_AGE="$(bashio::config 'failsafe_keepalive_max_age')"
+export KEBA_RFID_ENABLE KEBA_EVCC_ENABLE KEBA_FAILSAFE_KEEPALIVE KEBA_FAILSAFE_KEEPALIVE_MAX_AGE
 
 # --- Misc ---
 KEBA_LANGUAGE="$(bashio::config 'language')"

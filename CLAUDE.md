@@ -127,7 +127,8 @@ make setup          # pinned tooling + git hooks
   units or semantics only in all three projects together.
 - **Writes**: every command becomes a `writeJob` keyed by its target
   register (coalescing), runs through `writeItem` (idempotency via
-  `alreadyAt`, then a refresh read of the affected register).
+  `alreadyAt`, then a refresh read of the affected register). A stop is
+  always written, and an item without a read register too.
 - **golangci-lint v2** (`.golangci.yaml`), `gofumpt` + `goimports -local
   github.com/SukramJ/go-keba2mqtt`, `log/slog` only (`sloglint`).
 - **Tests**: `internal/coordinator/coordinator_test.go` runs the whole

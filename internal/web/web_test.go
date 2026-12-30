@@ -49,7 +49,7 @@ func (f *fakeBackend) Health() state.Health {
 }
 
 func (f *fakeBackend) Config() state.ConfigView {
-	return state.ConfigView{ModbusIP: "10.0.0.7", ModbusPort: 502, ModbusUnitID: 255, MQTTServer: "broker", MQTTPort: 1883, FailsafeKeepalive: 30}
+	return state.ConfigView{ModbusIP: "10.0.0.7", ModbusPort: 502, ModbusUnitID: 255, MQTTServer: "broker", MQTTPort: 1883, FailsafeKeepalive: 30, KeepaliveMaxAge: 600}
 }
 
 func (f *fakeBackend) Registers() []state.RegisterInfo {
@@ -139,6 +139,9 @@ func TestConfigTiles(t *testing.T) {
 	if k := tiles["cfg.keepalive"]; k.Value != "30 s" {
 		t.Errorf("keepalive = %+v", k)
 	}
+	if k := tiles["cfg.keepalive_max_age"]; k.Value != "600 s" {
+		t.Errorf("keepalive max age = %+v", k)
+	}
 	if r := tiles["cfg.rfid"]; r.Text != "val.off" {
 		t.Errorf("rfid = %+v", r)
 	}
@@ -165,7 +168,7 @@ func TestLabelsTranslated(t *testing.T) {
 	for _, g := range layout.SystemGroups {
 		keys = append(keys, "group."+g)
 	}
-	keys = append(keys, "status.degraded", "control.hint", "btn.press")
+	keys = append(keys, "status.degraded", "control.hint", "btn.press", "val.no_limit")
 	for _, lang := range []string{"en", "de"} {
 		for _, k := range keys {
 			if _, ok := tr[lang][k]; !ok {

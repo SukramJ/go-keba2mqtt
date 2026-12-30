@@ -57,7 +57,7 @@ func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, 
 		return "", diagreport.DeviceProfile{}, err
 	}
 	o.c.diag.traffic.Attach(rec, o.c.deps.Now().Add(-o.c.deps.Cfg.RefreshNowDuration()))
-	return o.c.model(), o.c.profile(), nil
+	return o.c.model(), o.c.profile(rec), nil
 }
 
 // Watch feeds every value the polls read into a learn recording: a change
@@ -71,13 +71,15 @@ func (o *Onboarding) Watch(_ context.Context, device string, rec *diagreport.Rec
 	}
 	c := o.c
 	rec.SetModel(c.model())
-	c.identify(rec)
 	c.mu.Lock()
 	last := map[string]string{}
 	for k, v := range c.values {
 		last[k] = fmt.Sprint(v)
 	}
+	tag := c.raw[keba.RegRFID.Address]
 	c.mu.Unlock()
+	c.identify(rec)
+	identifyRFID(rec, tag) // the one in the baseline; a poll may have read another since
 	baseline := make([]diagreport.Attr, 0, len(last))
 	for _, k := range slices.Sorted(maps.Keys(last)) {
 		baseline = append(baseline, diagreport.Attr{Key: k, Value: last[k]})
@@ -89,7 +91,7 @@ func (o *Onboarding) Watch(_ context.Context, device string, rec *diagreport.Rec
 		for _, k := range slices.Sorted(maps.Keys(r.Values)) {
 			v := fmt.Sprint(r.Values[k])
 			if k == keba.KeyRFID {
-				rec.Identify("rfid", v)
+				identifyRFID(rec, r.Raw[keba.RegRFID.Address])
 			}
 			if old, ok := last[k]; !ok || old != v {
 				rec.Change(k, old, v)

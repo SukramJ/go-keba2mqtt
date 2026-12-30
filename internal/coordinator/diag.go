@@ -19,6 +19,7 @@ import (
 	"sukramj.dev/go-modbus"
 
 	"github.com/SukramJ/go-keba2mqtt/internal/diag"
+	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
 )
 
@@ -30,10 +31,15 @@ var commandFollow = time.Second
 // with.
 const commandHistory = 30 * time.Second
 
-// refusalQuiet is how long the same refusal (topic and error) is not
-// reported again: an automation may repeat its command, and one
-// report says all a repeat would.
+// refusalQuiet is how long the same refusal (topic and kind of error) is
+// not reported again: an automation may repeat its command, and one report
+// says all a repeat would, with another wrong value too.
 const refusalQuiet = 10 * time.Minute
+
+// refusalMax is how many refusals are reported within refusalQuiet: half of
+// the command reports the store keeps, so that refused commands do not push
+// out the ones the wallbox did not take. The log has every refusal.
+const refusalMax = diagreport.DefaultKeep / 2
 
 // readbackTimeout bounds a command report's read-back through the paced
 // device.
@@ -112,9 +118,18 @@ func (c *Coordinator) identify(rec *diagreport.Recorder) {
 		rec.Identify("serial", id.serial)
 	}
 	c.mu.Lock()
-	tag, _ := c.values[keba.KeyRFID].(string)
+	raw := c.raw[keba.RegRFID.Address]
 	c.mu.Unlock()
-	rec.Identify("rfid", tag)
+	identifyRFID(rec, raw)
+}
+
+// identifyRFID names an RFID card in rec in both of its spellings: the
+// hexadecimal one the bridge publishes and the decimal one of the register.
+func identifyRFID(rec *diagreport.Recorder, raw uint32) {
+	if raw == 0 {
+		return // no card was used
+	}
+	rec.Identify("rfid", keba.FormatRFID(raw), strconv.FormatUint(uint64(raw), 10))
 }
 
 // startupStep runs fn as a step of the start report while it is open.
@@ -260,7 +275,7 @@ func (c *Coordinator) unmappedReport(trigger string) {
 	}
 	rec := c.diag.reports.Begin(diagreport.KindDevice, diagreport.Begin{Subject: diag.Subject, Model: c.model(), Trigger: trigger, KeepLog: true})
 	c.identify(rec)
-	rec.SetDevice(c.profile())
+	rec.SetDevice(c.profile(rec))
 	rec.Finish(nil)
 }
 
@@ -348,19 +363,21 @@ func (c *Coordinator) readback(ctx context.Context, it *keba.Item) (diagreport.S
 
 // reportRefusal records a command the bridge refused before it reached
 // the wallbox: one it could not parse, or the queue dropped. The same
-// refusal is reported once per refusalQuiet.
-func (c *Coordinator) reportRefusal(topic, payload string, err *diag.Refusal) {
+// refusal — subject is the topic it counts for — is reported once per
+// refusalQuiet, and refusalMax of all in that time.
+func (c *Coordinator) reportRefusal(subject, topic, payload string, err *diag.Refusal) {
 	if c.diag.reports == nil {
 		return
 	}
-	key := topic + "\x00" + err.Error()
+	key := subject + "\x00" + err.Event + "\x00" + refusalKind(err)
 	now := c.deps.Now()
 	c.diag.mu.Lock()
-	if at, ok := c.diag.refusedAt[key]; ok && now.Sub(at) < refusalQuiet {
+	maps.DeleteFunc(c.diag.refusedAt, func(_ string, at time.Time) bool { return now.Sub(at) >= refusalQuiet })
+	if _, ok := c.diag.refusedAt[key]; ok || len(c.diag.refusedAt) >= refusalMax {
 		c.diag.mu.Unlock()
 		return
 	}
-	if c.diag.refusedAt == nil || len(c.diag.refusedAt) > 256 {
+	if c.diag.refusedAt == nil {
 		c.diag.refusedAt = map[string]time.Time{}
 	}
 	c.diag.refusedAt[key] = now
@@ -379,6 +396,19 @@ func (c *Coordinator) reportRefusal(topic, payload string, err *diag.Refusal) {
 	rec.Finish(err)
 }
 
+// refusalKind names the kind of a refusal's cause, without the text of the
+// command an error message quotes.
+func refusalKind(err error) string {
+	for _, k := range []error{
+		keba.ErrUnknownItem, keba.ErrNotWritable, keba.ErrValue, evcc.ErrCommand, ErrNotReady, ErrWriteQueueFull,
+	} {
+		if errors.Is(err, k) {
+			return k.Error()
+		}
+	}
+	return ""
+}
+
 // profileCatalog is every item the bridge knows, the opt-in RFID item
 // included, so the profile can say why one is left out.
 var profileCatalog = keba.NewCatalog(true)
@@ -386,8 +416,9 @@ var profileCatalog = keba.NewCatalog(true)
 // profile is the wallbox's register excerpt from the last polls: every
 // register the catalog knows, its current value and what the bridge makes
 // of it. It reads nothing itself, so it never probes a register the
-// catalog does not know.
-func (c *Coordinator) profile() diagreport.DeviceProfile {
+// catalog does not know. It names the RFID card it shows in rec, the report
+// the profile goes into: a poll may have read it after identify.
+func (c *Coordinator) profile(rec *diagreport.Recorder) diagreport.DeviceProfile {
 	id := c.ident.Load()
 	c.mu.Lock()
 	raw := maps.Clone(c.raw)
@@ -448,6 +479,9 @@ func (c *Coordinator) profile() diagreport.DeviceProfile {
 			cp.Coverage, cp.Reason = diagreport.CoverageSkipped, "read failed: "+readErrs[reg.Address].Error()
 		case ok:
 			cp.Value = valueText(items, v, fw)
+			if items[0].RFID {
+				identifyRFID(rec, v)
+			}
 			for _, it := range items {
 				if _, err := keba.Decode(it, v, fw); errors.Is(err, keba.ErrUnknownCode) {
 					cp.Coverage, cp.Mapping = diagreport.CoverageUnknown, it.Key
@@ -490,11 +524,12 @@ func itemKeys(items []*keba.Item) string {
 }
 
 // valueText is a register's value as its items publish it, with the raw
-// value when it differs.
+// value when it differs. The RFID card has no raw value beside it: that is
+// the same number again.
 func valueText(items []*keba.Item, raw, fw uint32) string {
 	v, _ := keba.Decode(items[0], raw, fw)
 	s := fmt.Sprint(v)
-	if r := strconv.FormatUint(uint64(raw), 10); r != s {
+	if r := strconv.FormatUint(uint64(raw), 10); r != s && !items[0].RFID {
 		return s + " (raw " + r + ")"
 	}
 	return s

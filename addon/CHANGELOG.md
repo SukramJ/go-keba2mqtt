@@ -1,3 +1,52 @@
+# Unreleased
+
+## What's Changed
+
+### Added
+- `FAILSAFE_KEEPALIVE_MAX_AGE` (add-on option `failsafe_keepalive_max_age`),
+  default `600` seconds: the failsafe keepalive of a current above 0 ends when no
+  command has arrived for that long, so the wallbox's failsafe engages when evcc
+  or Home Assistant stops. Every accepted command renews it, an unchanged one
+  too; `0` = no limit. A stop is repeated without a limit.
+
+### Changed
+- **`FAILSAFE_KEEPALIVE` needs a controller that repeats its command.** It used
+  to repeat every current for as long as the bridge ran; now it does so for a
+  stop only.
+  With evcc, wrap `maxcurrentmillis` in the `watchdog` of `docs/evcc.md`;
+  without it a steady charge drops to the wallbox's failsafe current after 10
+  minutes. `FAILSAFE_KEEPALIVE_MAX_AGE: 0` keeps the old behaviour. Nothing
+  changes while `FAILSAFE_KEEPALIVE` is 0. As before, the repeated current is
+  kept in memory only: after a restart of the bridge nothing is repeated, a stop
+  neither, until a command comes. Set the failsafe current to 0 if the wallbox
+  must not charge then.
+- A charging current of 0 set by Home Assistant or the web UI stays in force
+  until charging is started again: evcc's `maxcurrent` is remembered meanwhile
+  and evcc's `enable` starts it. A current above 0 set that way also counts as
+  enabled for evcc's next `maxcurrent`.
+
+### Fixed
+- **A stop is always written**, also when the wallbox last reported no current,
+  and evcc's `enable=false` no longer waits for a register to be read. Every
+  other command is written when the last write went unanswered or the
+  wallbox's report is behind it, instead of being skipped as unchanged.
+- **The failsafe keepalive repeats the newest command.** It could write the
+  current from before a stop again, when the stop was on its way or the
+  wallbox had not taken it. A stop the wallbox did not take is now what the
+  keepalive repeats, and it never takes the place of a waiting command.
+- **Refused commands stay small**: a value longer than 64 bytes is refused, the
+  log and the diagnostic report show the start of a long topic or payload, and
+  a topic's refusals of one kind are reported once in 10 minutes, whatever the
+  payload. At most 10 refusals are reported in that time, so the reports of
+  commands the wallbox did not take are kept. The log still names each refusal.
+- **Diagnostic reports hide the RFID card in both spellings** (`RFID_ENABLE`):
+  the device profile no longer shows the register's decimal number beside the
+  card's UID, and the public variant hashes either.
+- **Charging station enabled and session energy limit are written each time**
+  they are sent. The wallbox has no register that reports them, so a value
+  changed elsewhere (its own app, a restart) could not be corrected with the
+  value the bridge had written last.
+
 # Version 1.1.0 (2026-12-30)
 
 ## What's Changed
