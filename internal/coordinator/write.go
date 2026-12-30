@@ -288,7 +288,7 @@ func (c *Coordinator) accept(j *writeJob) {
 	}
 	on := *j.current > 0
 	if !on {
-		c.unsettled[keba.KeyChargingCurrent] = true
+		c.unsettle(keba.KeyChargingCurrent)
 	}
 	if !on || c.evccEnabled != nil {
 		c.evccEnabled = &on
@@ -400,14 +400,16 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 	// Without an answer the wallbox may have taken the value or not, so the
 	// item stays unsettled until a write is acknowledged.
 	c.mu.Lock()
-	c.unsettled[it.Key] = true
+	mark := c.unsettle(it.Key)
 	c.mu.Unlock()
 	if err := c.deps.Device.WriteRegister(ctx, it.Write, raw); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.written[it.Key] = raw
-	delete(c.unsettled, it.Key)
+	if c.unsettled[it.Key] == mark {
+		delete(c.unsettled, it.Key)
+	}
 	c.mu.Unlock()
 	if it.Optimistic && state != nil {
 		c.mu.Lock()
@@ -417,6 +419,14 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 	}
 	c.refresh(ctx, it)
 	return nil
+}
+
+// unsettle marks an item so that its next command is written, and returns the
+// mark. Callers hold c.mu.
+func (c *Coordinator) unsettle(key string) uint64 {
+	c.unsettleSeq++
+	c.unsettled[key] = c.unsettleSeq
+	return c.unsettleSeq
 }
 
 // alreadyAt reports whether the wallbox already holds raw for it: its
@@ -437,7 +447,7 @@ func (c *Coordinator) alreadyAt(it *keba.Item, raw uint16) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.unsettled[it.Key] {
+	if _, ok := c.unsettled[it.Key]; ok {
 		return false
 	}
 	if last, ok := c.written[it.Key]; ok && last != raw {
@@ -482,7 +492,7 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 		c.mu.Lock()
 		c.evccEnabled = &on
 		if !on {
-			c.unsettled[cur.Key] = true
+			c.unsettle(cur.Key)
 		}
 		c.mu.Unlock()
 	case evcc.CmdMaxCurrent, evcc.CmdMaxCurrentMillis:
@@ -664,7 +674,7 @@ func (c *Coordinator) keepaliveCurrent() (raw uint16, ok bool) {
 			slog.String("reason", "no command within FAILSAFE_KEEPALIVE_MAX_AGE; the wallbox's failsafe takes over"),
 			slog.Duration("max_age", maxAge), slog.Int("current_ma", int(*c.currentCmd)))
 		c.currentCmd = nil
-		c.unsettled[keba.KeyChargingCurrent] = true
+		c.unsettle(keba.KeyChargingCurrent)
 		return 0, false
 	}
 	return *c.currentCmd, true

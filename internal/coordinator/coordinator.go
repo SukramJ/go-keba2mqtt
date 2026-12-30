@@ -175,7 +175,11 @@ type Coordinator struct {
 	// unsettled marks the items whose next command is written whatever the
 	// wallbox reported last: a write without an answer, a stop on its way, or
 	// a current whose keepalive ended (the failsafe may have changed it).
-	unsettled map[string]bool
+	//
+	// The value numbers the mark, so that the answer to an earlier write does
+	// not clear one set meanwhile; see unsettle.
+	unsettled   map[string]uint64
+	unsettleSeq uint64
 	// evccEnabled / evccCurrent are evcc's charger state: whether
 	// charging is enabled, and the current (A) it should run at when it
 	// is. Each is nil until evcc first says; see evccTarget. A current set
@@ -246,7 +250,7 @@ func New(d Deps) *Coordinator {
 		values:     map[string]any{},
 		raw:        map[uint16]uint32{},
 		written:    map[string]uint16{},
-		unsettled:  map[string]bool{},
+		unsettled:  map[string]uint64{},
 		writes:     newWriteQueue(32),
 		hassStatus: rt.BirthTopic(),
 	}

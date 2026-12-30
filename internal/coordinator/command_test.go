@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,6 +91,27 @@ func TestAStopIsAlwaysWritten(t *testing.T) {
 	f.waitWrites(t, current(0), current(0))
 	f.set("evcc", "enable", "false")
 	f.waitWrites(t, current(0), current(0), current(0))
+}
+
+// A stop that arrives while an earlier write waits for its answer is written
+// too: the answer belongs to the earlier one.
+func TestAStopDuringAWriteIsWritten(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	f := startWith(t, "REFRESH_NOW: 3600\n", func(d *faultyDevice, _ *modbustest.Bank) {
+		d.write = func(dev *keba.Device, reg *keba.Register, v uint16) (bool, error) {
+			err := dev.WriteRegister(context.Background(), reg, v)
+			first.Do(func() { close(started); <-release })
+			return true, err
+		}
+	})
+	f.set("now", keba.KeyChargingCurrent, "0")
+	<-started
+	f.set("now", keba.KeyChargingCurrent, "0")
+	eventually(t, "the second stop queued", func() bool { return f.c.writes.has("5004") })
+	close(release)
+	f.waitWrites(t, current(0), current(0))
 }
 
 // evcc's stop needs nothing from the wallbox, so it does not wait for a
