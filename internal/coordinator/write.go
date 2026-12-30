@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,7 +157,7 @@ func (c *Coordinator) enqueue(j *writeJob) {
 	if dropped != nil {
 		c.log.Warn(diag.EventQueueFullDrop, slog.String("dropped", dropped.desc))
 		dropped.done(ErrWriteQueueFull)
-		c.reportRefusal(dropped.topic, dropped.payload, &diag.Refusal{Event: diag.EventQueueFullDrop, Cause: ErrWriteQueueFull})
+		c.reportRefusal(dropped.topic, dropped.topic, dropped.payload, &diag.Refusal{Event: diag.EventQueueFullDrop, Cause: ErrWriteQueueFull})
 	}
 }
 
@@ -229,6 +230,24 @@ func isTransient(err error) bool {
 
 // --- inbound `set` ----------------------------------------------------------
 
+const (
+	// maxSetText is the longest value a command may carry, in bytes. The
+	// longest one an item takes is an option's label (under 20 bytes) or a
+	// number; 64 leaves room for any spelling of one.
+	maxSetText = 64
+	// maxLogTopic is how much of a command's topic is logged and reported.
+	maxLogTopic = 256
+)
+
+// clip cuts s to at most n bytes for the log, marking the cut.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	const mark = "…"
+	return strings.ToValidUTF8(s[:n-len(mark)], "") + mark
+}
+
 // onSet handles one routed `<name>/set/<serial>/<group>/<key>` publish.
 // A command for another serial belongs to a sibling instance on the same
 // broker and is ignored.
@@ -238,35 +257,43 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 		return
 	}
 	group, key := cmd.Wildcards[1], cmd.Wildcards[2]
-	if v.Structured() {
-		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
-			slog.String("payload", string(cmd.Payload)), slog.String("err", "structured payload, this item takes a plain value"))
-		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{
-			Event: diag.EventSetRejected, Cause: fmt.Errorf("%w: structured payload, this item takes a plain value", keba.ErrValue),
-		})
-		return
+	// The topic and the payload are a peer's and of any length: from here on
+	// only a cut of them is logged or kept.
+	topic, payload := clip(cmd.Topic, maxLogTopic), clip(string(cmd.Payload), maxSetText)
+	it := c.deps.Catalog.Item(key)
+	var known bool
+	if group == evcc.Group {
+		known = slices.Contains(evcc.Commands, key)
+	} else {
+		known = it != nil && string(it.Group) == group
 	}
 	var (
 		j   *writeJob
 		err error
 	)
-	if group == evcc.Group {
+	switch {
+	case !known:
+		err = fmt.Errorf("%w: %s/%s", keba.ErrUnknownItem, clip(group, maxSetText), clip(key, maxSetText))
+	case v.Structured():
+		err = fmt.Errorf("%w: structured payload, this item takes a plain value", keba.ErrValue)
+	case len(v.Text) > maxSetText:
+		err = fmt.Errorf("%w: %d bytes, a value has at most %d", keba.ErrValue, len(v.Text), maxSetText)
+	case group == evcc.Group:
 		j, err = c.evccJob(key, v.Text)
-	} else {
-		it := c.deps.Catalog.Item(key)
-		if it == nil || string(it.Group) != group {
-			err = fmt.Errorf("%w: %s/%s", keba.ErrUnknownItem, group, key)
-		} else {
-			j, err = c.itemJob(it, v.Text)
-		}
+	default:
+		j, err = c.itemJob(it, v.Text)
 	}
 	if err != nil {
-		c.log.Warn(diag.EventSetRejected, slog.String("topic", cmd.Topic),
-			slog.String("payload", string(cmd.Payload)), slog.String("err", err.Error()))
-		c.reportRefusal(cmd.Topic, string(cmd.Payload), &diag.Refusal{Event: diag.EventSetRejected, Cause: err})
+		c.log.Warn(diag.EventSetRejected, slog.String("topic", topic),
+			slog.String("payload", payload), slog.String("err", err.Error()))
+		subject := topic
+		if !known {
+			subject = "" // unknown topics count as one
+		}
+		c.reportRefusal(subject, topic, payload, &diag.Refusal{Event: diag.EventSetRejected, Cause: err})
 		return
 	}
-	j.topic, j.payload = cmd.Topic, string(cmd.Payload)
+	j.topic, j.payload = topic, payload
 	c.accept(j)
 	c.enqueue(j)
 }
@@ -299,7 +326,10 @@ func (c *Coordinator) accept(j *writeJob) {
 func (c *Coordinator) Write(ctx context.Context, key, value string) error {
 	it := c.deps.Catalog.Item(key)
 	if it == nil {
-		return fmt.Errorf("%w: %s", keba.ErrUnknownItem, key)
+		return fmt.Errorf("%w: %s", keba.ErrUnknownItem, clip(key, maxSetText))
+	}
+	if len(value) > maxSetText {
+		return fmt.Errorf("%w: %d bytes, a value has at most %d", keba.ErrValue, len(value), maxSetText)
 	}
 	j, err := c.itemJob(it, value)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"sukramj.dev/go-modbus"
 
 	"github.com/SukramJ/go-keba2mqtt/internal/diag"
+	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
 	"github.com/SukramJ/go-keba2mqtt/internal/keba"
 )
 
@@ -30,10 +31,15 @@ var commandFollow = time.Second
 // with.
 const commandHistory = 30 * time.Second
 
-// refusalQuiet is how long the same refusal (topic and error) is not
-// reported again: an automation may repeat its command, and one
-// report says all a repeat would.
+// refusalQuiet is how long the same refusal (topic and kind of error) is
+// not reported again: an automation may repeat its command, and one report
+// says all a repeat would, with another wrong value too.
 const refusalQuiet = 10 * time.Minute
+
+// refusalMax is how many refusals are reported within refusalQuiet: half of
+// the command reports the store keeps, so that refused commands do not push
+// out the ones the wallbox did not take. The log has every refusal.
+const refusalMax = diagreport.DefaultKeep / 2
 
 // readbackTimeout bounds a command report's read-back through the paced
 // device.
@@ -348,19 +354,21 @@ func (c *Coordinator) readback(ctx context.Context, it *keba.Item) (diagreport.S
 
 // reportRefusal records a command the bridge refused before it reached
 // the wallbox: one it could not parse, or the queue dropped. The same
-// refusal is reported once per refusalQuiet.
-func (c *Coordinator) reportRefusal(topic, payload string, err *diag.Refusal) {
+// refusal — subject is the topic it counts for — is reported once per
+// refusalQuiet, and refusalMax of all in that time.
+func (c *Coordinator) reportRefusal(subject, topic, payload string, err *diag.Refusal) {
 	if c.diag.reports == nil {
 		return
 	}
-	key := topic + "\x00" + err.Error()
+	key := subject + "\x00" + err.Event + "\x00" + refusalKind(err)
 	now := c.deps.Now()
 	c.diag.mu.Lock()
-	if at, ok := c.diag.refusedAt[key]; ok && now.Sub(at) < refusalQuiet {
+	maps.DeleteFunc(c.diag.refusedAt, func(_ string, at time.Time) bool { return now.Sub(at) >= refusalQuiet })
+	if _, ok := c.diag.refusedAt[key]; ok || len(c.diag.refusedAt) >= refusalMax {
 		c.diag.mu.Unlock()
 		return
 	}
-	if c.diag.refusedAt == nil || len(c.diag.refusedAt) > 256 {
+	if c.diag.refusedAt == nil {
 		c.diag.refusedAt = map[string]time.Time{}
 	}
 	c.diag.refusedAt[key] = now
@@ -377,6 +385,19 @@ func (c *Coordinator) reportRefusal(topic, payload string, err *diag.Refusal) {
 	st := rec.Step(diag.StepCommand, attrs...)
 	st.End(err)
 	rec.Finish(err)
+}
+
+// refusalKind names the kind of a refusal's cause, without the text of the
+// command an error message quotes.
+func refusalKind(err error) string {
+	for _, k := range []error{
+		keba.ErrUnknownItem, keba.ErrNotWritable, keba.ErrValue, evcc.ErrCommand, ErrNotReady, ErrWriteQueueFull,
+	} {
+		if errors.Is(err, k) {
+			return k.Error()
+		}
+	}
+	return ""
 }
 
 // profileCatalog is every item the bridge knows, the opt-in RFID item

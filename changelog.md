@@ -30,6 +30,11 @@
   current from before a stop again, when the stop was on its way or the
   wallbox had not taken it. A stop the wallbox did not take is now what the
   keepalive repeats, and it never takes the place of a waiting command.
+- **Refused commands stay small**: a value longer than 64 bytes is refused, the
+  log and the diagnostic report show the start of a long topic or payload, and
+  a topic's refusals of one kind are reported once in 10 minutes, whatever the
+  payload. At most 10 refusals are reported in that time, so the reports of
+  commands the wallbox did not take are kept. The log still names each refusal.
 - **Charging station enabled and session energy limit are written each time**
   they are sent. The wallbox has no register that reports them, so a value
   changed elsewhere (its own app, a restart) could not be corrected with the

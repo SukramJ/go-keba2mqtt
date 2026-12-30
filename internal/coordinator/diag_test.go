@@ -6,6 +6,8 @@ package coordinator
 import (
 	"context"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -313,4 +315,87 @@ func TestOnboardingProfileAndRecording(t *testing.T) {
 		t.Error("recording still counted after stop")
 	}
 	noLeaks(t, r)
+}
+
+// refusalReports lists the command reports once the last of them is in: the
+// commands are handled one at a time, so a later one of another kind marks
+// the end.
+func (f *diagFixture) refusalReports(t *testing.T) []diagreport.Summary {
+	t.Helper()
+	f.set("config", keba.KeyFailsafeTimeout, "60")
+	eventually(t, "the last command", func() bool {
+		return slices.Contains(f.bank.Writes(), modbustest.Write{Address: 5018, Value: 60})
+	})
+	return f.store.List(diagreport.KindCommand)
+}
+
+// A refused payload is not kept: the text of any length counts as the same
+// refusal of its topic, reported once, and the report holds a cut of it.
+func TestRefusalsOfOneTopicAreReportedOnce(t *testing.T) {
+	t.Parallel()
+	f := startDiag(t, "", 0, nil)
+	f.waitReport(t, diagreport.KindStartup, diagreport.CodeOK)
+	for i := range 40 {
+		f.set("now", keba.KeyChargingCurrent, strings.Repeat("x", 100_000+i))
+		f.set("now", keba.KeyChargingCurrent, strconv.Itoa(100+i))
+	}
+	reports := f.refusalReports(t)
+	if len(reports) != 1 {
+		t.Fatalf("%d reports, want 1", len(reports))
+	}
+	r, err := f.store.Get(reports[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range r.Steps[0].Attrs {
+		if len(a.Value) > 2*maxSetText {
+			t.Errorf("%s has %d bytes", a.Key, len(a.Value))
+		}
+	}
+	if n := len(r.Steps[0].Error.Message); n > 512 {
+		t.Errorf("the error has %d bytes", n)
+	}
+	f.c.diag.mu.Lock()
+	defer f.c.diag.mu.Unlock()
+	kept := 0
+	for k := range f.c.diag.refusedAt {
+		kept += len(k)
+	}
+	if kept > 256 {
+		t.Errorf("%d bytes kept for the refusals", kept)
+	}
+}
+
+// Topics nobody knows count as one, and all refusals together leave room for
+// the reports of commands the wallbox did not take.
+func TestRefusalReportsLeaveRoom(t *testing.T) {
+	t.Parallel()
+	f := startDiag(t, "", 0, nil)
+	f.waitReport(t, diagreport.KindStartup, diagreport.CodeOK)
+	for i := range 30 {
+		f.set("now", "no_such_item_"+strconv.Itoa(i)+strings.Repeat("y", 2000), "1")
+		f.set("evcc", "no_such_command_"+strconv.Itoa(i), "1")
+	}
+	if n := len(f.refusalReports(t)); n != 1 {
+		t.Errorf("%d reports for unknown topics, want 1", n)
+	}
+	for _, it := range f.c.deps.Catalog.Items {
+		f.set(string(it.Group), it.Key, "{}")
+		f.set(string(it.Group), it.Key, "nonsense")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := len(f.store.List(diagreport.KindCommand)); n > diagreport.DefaultKeep/2 {
+		t.Errorf("%d reports of refusals, want at most %d", n, diagreport.DefaultKeep/2)
+	}
+}
+
+// A command in a long JSON object is a command like any other.
+func TestALongObjectWithAShortValueIsTaken(t *testing.T) {
+	t.Parallel()
+	f := startDiag(t, "", 0, nil)
+	f.waitReport(t, diagreport.KindStartup, diagreport.CodeOK)
+	f.set("now", keba.KeyChargingCurrent, `{"val": 10, "src": "`+strings.Repeat("z", 500)+`"}`)
+	eventually(t, "the write", func() bool {
+		return slices.Contains(f.bank.Writes(), modbustest.Write{Address: 5004, Value: 10000})
+	})
 }
