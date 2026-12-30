@@ -51,11 +51,11 @@ func (o *Onboarding) check(device string) error {
 // value is an enum code the catalog does not map), skipped (the RFID
 // register while RFID_ENABLE is off, a register whose read failed).
 func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, diagreport.DeviceProfile, error) {
+	rec := diagreport.FromContext(ctx)
+	o.c.identify(rec) // first, so that the report of a refusal has them too
 	if err := o.check(device); err != nil {
 		return "", diagreport.DeviceProfile{}, err
 	}
-	rec := diagreport.FromContext(ctx)
-	o.c.identify(rec)
 	o.c.diag.traffic.Attach(rec, o.c.deps.Now().Add(-o.c.deps.Cfg.RefreshNowDuration()))
 	return o.c.model(), o.c.profile(), nil
 }

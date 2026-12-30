@@ -45,12 +45,22 @@ add-on's MQTT topics instead (see *evcc* below).
 | `failsafe_keepalive` | int | `0` | Re-write the last commanded charging current every N seconds (0 = off, otherwise 5–600), so the wallbox's EMS failsafe engages only when commands really stop. Must be shorter than the failsafe timeout set on the wallbox. |
 | `language` | list(en\|de) | `en` | Display language of entity names and the web UI. Entity ids never change with it. |
 | `web_enable` | bool | `true` | Diagnostic web UI (required for the Ingress panel). |
+| `web_user` | str | — | User the web UI asks for. Only together with `web_password`; see *Web UI by a mapped port* below. |
+| `web_password` | password | — | Password the web UI asks for. Only together with `web_user`. |
 | `debug` | bool | `false` | Verbose logging. |
 
 Fixed by the add-on: the web UI binds `0.0.0.0:8080` for Ingress, the
 discovery prefix is `homeassistant`, and the poll intervals and the request
 pacing use the daemon defaults (one request per 0.5 s, one write per 5 s, as
 the P40 requires). Run the standalone binary or the Docker image to tune them.
+
+## Web UI by a mapped port
+
+Without a password the web UI is served through the Home Assistant panel
+(Ingress) only. A port assigned under *Network* then answers "this page does
+not serve your address". To open the page by that port, set both `web_user`
+and `web_password`; the panel then asks for them too. With only one of the two
+set, the add-on does not start, and its log names `WEB_USER and WEB_PASSWORD`.
 
 ## TLS
 
@@ -134,7 +144,8 @@ another unit, adds a unit-id probe (`modbus_unit_id`, 255, 1, 0) to the
 start report. For a missing or wrong value, "Create device profile" (the
 register excerpt) and a learn recording go into the *Device support*
 form. The passwords are never in a report; the public variant hashes the
-wallbox's address, its serial number and the RFID card. The newest 20
+wallbox's address, its serial number, the RFID card, the broker, the
+accounts and the names you gave the device and the instance. The newest 20
 reports per kind are kept in `/data/diagreports`.
 
 ## Home Assistant discovery

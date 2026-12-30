@@ -71,7 +71,11 @@ The probe reads only; it never writes.
   events; the command report names the command as the bridge parsed it —
   `charging_current=16` — and the payload, which are not secret).
 - Hashed in the public variant: `MODBUS_IP`, the broker, `MQTT_LOGIN`,
-  `WEB_USER`, `DEVICE_NAME` (`diag.Identifiers`), the serial number (also
+  `WEB_USER`, `DEVICE_NAME`, `MQTT_TOPIC`, the `WEB_ALLOWED_*` and
+  `WEB_TRUSTED_PROXIES` entries, the computer's host name and the home
+  directory (`diag.Identifiers`; not a name any installation may have, such
+  as `mqtt`), also when the configuration is refused
+  (`config.ValidationError.Config`); the serial number (also
   in every topic), and the RFID card number (register 1500, when
   `RFID_ENABLE` is on) — the guide calls RFID cards sensitive information.
   Product code, model, firmware and hardware revision stay: they name a

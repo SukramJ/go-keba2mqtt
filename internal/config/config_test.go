@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -162,6 +163,80 @@ func TestWebValidation(t *testing.T) {
 	}
 	if _, err := Load(strings.NewReader(minimumYAML+"WEB_ENABLE: true\nWEB_BIND: 0.0.0.0:99999\n"), nil); err == nil {
 		t.Error("bad port accepted")
+	}
+}
+
+func TestWebAccessLists(t *testing.T) {
+	t.Parallel()
+	c, err := Load(strings.NewReader(minimumYAML), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.WebAllowedHosts)+len(c.WebTrustedProxyPrefixes())+len(c.WebAllowedPeerPrefixes()) != 0 {
+		t.Errorf("a web access list is set by default: %+v", c)
+	}
+
+	// From the file as lists, from the environment separated by commas; a
+	// bare address is a prefix with that one address.
+	for name, load := range map[string]func() (*Config, error){
+		"file": func() (*Config, error) {
+			return Load(strings.NewReader(minimumYAML+`WEB_ENABLE: true
+WEB_ALLOWED_HOSTS: [nas.local, " bridge "]
+WEB_TRUSTED_PROXIES: ["172.30.32.2/32"]
+WEB_ALLOWED_PEERS: ["192.168.1.0/24", "fd00::1"]
+`), nil)
+		},
+		"environment": func() (*Config, error) {
+			return Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{
+				"KEBA_WEB_ENABLE":          "true",
+				"KEBA_WEB_ALLOWED_HOSTS":   " nas.local, bridge ,,",
+				"KEBA_WEB_TRUSTED_PROXIES": "172.30.32.2",
+				"KEBA_WEB_ALLOWED_PEERS":   "192.168.1.0/24,fd00::1",
+			}})
+		},
+	} {
+		c, err := load()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(c.WebAllowedHosts, []string{"nas.local", "bridge"}) {
+			t.Errorf("%s: WEB_ALLOWED_HOSTS = %q", name, c.WebAllowedHosts)
+		}
+		if got := c.WebTrustedProxyPrefixes(); len(got) != 1 || got[0].String() != "172.30.32.2/32" {
+			t.Errorf("%s: WEB_TRUSTED_PROXIES = %v", name, got)
+		}
+		if got := c.WebAllowedPeerPrefixes(); len(got) != 2 || got[0].String() != "192.168.1.0/24" || got[1].String() != "fd00::1/128" {
+			t.Errorf("%s: WEB_ALLOWED_PEERS = %v", name, got)
+		}
+	}
+}
+
+func TestWebAccessListValidation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ key, value string }{
+		{"WEB_ALLOWED_HOSTS", "http://nas.local"},
+		{"WEB_ALLOWED_HOSTS", "nas.local:8080"},
+		{"WEB_ALLOWED_HOSTS", "*.local"},
+		{"WEB_TRUSTED_PROXIES", "proxy.local"},
+		{"WEB_TRUSTED_PROXIES", "172.30.32.2/33"},
+		{"WEB_ALLOWED_PEERS", "192.168.1"},
+	} {
+		env := fakeEnv{vars: map[string]string{"KEBA_WEB_ENABLE": "true", "KEBA_" + tc.key: tc.value}}
+		_, err := Load(strings.NewReader(minimumYAML), env)
+		refused, ok := errors.AsType[*ValidationError](err)
+		if !ok || !strings.Contains(err.Error(), tc.key) || !strings.Contains(err.Error(), tc.value) {
+			t.Errorf("%s=%s: %v, want a validation error naming both", tc.key, tc.value, err)
+			continue
+		}
+		if refused.Config == nil || refused.Config.MQTTServer != "localhost" {
+			t.Errorf("%s=%s: the error does not carry the refused configuration", tc.key, tc.value)
+		}
+	}
+	for _, host := range []string{"nas", "nas_1.fritz.box", "192.168.1.5", "::1"} {
+		env := fakeEnv{vars: map[string]string{"KEBA_WEB_ENABLE": "true", "KEBA_WEB_ALLOWED_HOSTS": host}}
+		if _, err := Load(strings.NewReader(minimumYAML), env); err != nil {
+			t.Errorf("WEB_ALLOWED_HOSTS=%s: %v", host, err)
+		}
 	}
 }
 

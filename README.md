@@ -73,6 +73,11 @@ sudo nano /etc/go-keba2mqtt/config.yaml
 sudo systemctl restart go-keba2mqtt
 ```
 
+The unit starts the daemon again after every exit (`Restart=always`) and says
+so with `KEBA_SUPERVISED=1`, so that `<name>/maintenance/set/restart` works. A
+unit of your own needs both lines (`Environment=KEBA_SUPERVISED=1`); without
+the variable the restart command is refused.
+
 ### Docker
 
 ```bash
@@ -145,6 +150,10 @@ can be overridden by `KEBA_<KEY>`.
 | `EVCC_ENABLE` | `false` | the evcc profile |
 | `FAILSAFE_KEEPALIVE` | `0` | re-write the commanded current every N s |
 | `WEB_ENABLE`, `WEB_BIND`, `WEB_USER`, `WEB_PASSWORD` | `false`, `127.0.0.1:8080` | diagnostic web UI |
+| `WEB_ALLOWED_HOSTS` | `[]` | names the web UI is opened by, without a port; see *Who may open the web UI* |
+| `WEB_TRUSTED_PROXIES` | `[]` | addresses or CIDR prefixes of proxies that sign their users in |
+| `WEB_ALLOWED_PEERS` | `[]` (every address) | addresses or CIDR prefixes that may connect |
+| `KEBA_SUPERVISED` (env only) | detected (container, Kubernetes) | `1`: the process is started again after an exit, so the MQTT restart command is accepted; `0`: it is refused |
 | `DATA_DIR` (env `KEBA_DATA_DIR` only) | XDG state dir | where the diagnostic reports are kept |
 | `LANGUAGE` | `en` | `en` or `de` |
 | `DEBUG` | `false` | verbose logging |
@@ -156,6 +165,27 @@ daemon with the file named. `MQTT_TLS_CA` / `MQTT_TLS_INSECURE` without
 `MQTT_TLS_INSECURE`; a configuration that still sets an old key — in the
 file or as `KEBA_MQTT_SSL*` — is refused at start, because silently
 ignoring `MQTT_SSL: true` would fall back to plain TCP.
+
+### Who may open the web UI
+
+With `WEB_USER` and `WEB_PASSWORD` the page asks for them. Without them it
+answers when it is opened by IP address, as `localhost` or by the name in
+`WEB_BIND`; any other name gets a 403. Set a key when the page is opened by a
+name (`http://nas.local:8080`) or through a reverse proxy and has no
+credentials: the name goes into `WEB_ALLOWED_HOSTS`. `WEB_TRUSTED_PROXIES` is
+for a proxy that signs its users in and passes the browser's `Host` header on.
+
+```yaml
+WEB_ALLOWED_HOSTS: [nas.local]
+WEB_TRUSTED_PROXIES: ["192.168.1.10"]
+WEB_ALLOWED_PEERS: ["192.168.1.0/24"]
+```
+
+`WEB_ALLOWED_PEERS` limits who may connect at all, with and without
+credentials; a proxy has to be listed there too. The bridge's own computer
+always may, because the container's health check asks the page. As environment
+variables the lists are separated by commas:
+`KEBA_WEB_ALLOWED_HOSTS=nas.local,wallbox.local`.
 
 ## Diagnostic reports
 
@@ -171,7 +201,8 @@ lists the reports under **Diagnostics**; "Open issue" opens the bug form
 prefilled and copies the report for pasting. No variant carries a
 password — they are masked on the console log too; the public one also
 hashes the wallbox's address, its serial number, the RFID card, the
-broker and the accounts.
+broker, the accounts, the names you gave the device and the instance, and
+the computer's name and home directory.
 
 When the first read of the wallbox fails without an answer, or with an
 answer for another unit, the start report carries a **unit-id probe**:

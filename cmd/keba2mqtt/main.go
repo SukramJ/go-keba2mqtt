@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -114,15 +115,25 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 	startup := reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 	defer func() { startup.Finish(err) }()
 
+	// What the reports must leave out, before anything can log it; the
+	// computer's names before the first path is logged, and a refused
+	// configuration's too, because the error quotes its values.
+	startup.Identify("config", diag.MachineIdentifiers()...)
+	leaveOut := func(cfg *config.Config) {
+		capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+		startup.Identify("config", diag.Identifiers(cfg)...)
+	}
 	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	if refused, ok := errors.AsType[*config.ValidationError](err); ok && refused.Config != nil {
+		leaveOut(refused.Config)
+	}
 	step.End(err)
 	if err != nil {
 		return err
 	}
 	cfgRef.Store(cfg)
-	capture.Redactor().AddSecret(diag.Secrets(cfg)...)
-	startup.Identify("config", diag.Identifiers(cfg)...)
+	leaveOut(cfg)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -154,6 +165,8 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 
 	// cancel is also the maintenance `restart` path: the same graceful
 	// shutdown a SIGTERM takes, and the supervisor starts the process again.
+	// A container and Kubernetes are detected; systemd says so with
+	// KEBA_SUPERVISED=1 (script/install.sh).
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -328,19 +341,42 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 	if !cfg.WebEnable {
 		return c.Run(ctx)
 	}
-	webSrv := web.New(web.Config{
-		Bind:       cfg.WebBind,
-		User:       cfg.WebUser,
-		Password:   cfg.WebPassword,
-		Language:   cfg.Language,
-		Logger:     logger,
-		Reports:    reports,
-		Onboarding: c.Onboarding(),
-	}, c)
+	webCfg := webConfig(cfg)
+	webCfg.Logger, webCfg.Reports, webCfg.Onboarding = logger, reports, c.Onboarding()
+	webSrv := web.New(webCfg, c)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.Run(gctx) })
 	g.Go(func() error { return webSrv.Run(gctx) })
 	return g.Wait()
+}
+
+// webConfig is the web server's part of the configuration.
+func webConfig(cfg *config.Config) web.Config {
+	return web.Config{
+		Bind:           cfg.WebBind,
+		User:           cfg.WebUser,
+		Password:       cfg.WebPassword,
+		AllowedHosts:   cfg.WebAllowedHosts,
+		TrustedProxies: cfg.WebTrustedProxyPrefixes(),
+		AllowedPeers:   webPeers(cfg),
+		Language:       cfg.Language,
+	}
+}
+
+// webPeers are the addresses that may open the page: WEB_ALLOWED_PEERS and,
+// when that is set, the bridge's own, because --healthcheck asks the page
+// from there: loopback, and the address in WEB_BIND.
+func webPeers(cfg *config.Config) []netip.Prefix {
+	peers := cfg.WebAllowedPeerPrefixes()
+	if len(peers) == 0 {
+		return nil
+	}
+	peers = append(peers, netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
+	if bind, err := netip.ParseAddrPort(cfg.WebBind); err == nil && !bind.Addr().IsUnspecified() {
+		addr := bind.Addr().Unmap().WithZone("")
+		peers = append(peers, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return peers
 }
 
 // instanceInfo is this project's own `<name>/info` fields.
