@@ -170,15 +170,19 @@ type Coordinator struct {
 	// value per read register address.
 	values map[string]any
 	raw    map[uint16]uint32
-	// written is the last raw value written per item key.
+	// written is the last raw value the wallbox acknowledged per item key.
 	written map[string]uint16
+	// unsettled marks the items whose next command is written whatever the
+	// wallbox reported last: a write without an answer, or a stop on its way.
+	unsettled map[string]bool
 	// evccEnabled / evccCurrent are evcc's charger state: whether
 	// charging is enabled, and the current (A) it should run at when it
-	// is. Each is nil until evcc first says; see evccTarget.
+	// is. Each is nil until evcc first says; see evccTarget. A current set
+	// directly moves evccEnabled too; see accept.
 	evccEnabled *bool
 	evccCurrent *float64
-	// currentCmd is the last raw value written to register 5004, for the
-	// failsafe keepalive. Nil until something commands a current.
+	// currentCmd is the raw value the last command wanted in register 5004,
+	// for the failsafe keepalive. Nil until something commands a current.
 	currentCmd *uint16
 	// unmappedSeen logs an unmapped enum code once, not every poll.
 	unmappedSeen map[string]struct{}
@@ -238,6 +242,7 @@ func New(d Deps) *Coordinator {
 		values:     map[string]any{},
 		raw:        map[uint16]uint32{},
 		written:    map[string]uint16{},
+		unsettled:  map[string]bool{},
 		writes:     newWriteQueue(32),
 		hassStatus: rt.BirthTopic(),
 	}

@@ -26,7 +26,8 @@ shared through [go-modbus](https://github.com/SukramJ/go-modbus).
 - **Writes, paced and idempotent**: the P40 takes one request per 0.5 s and
   one write per 5 s. Every caller (polling, Home Assistant, evcc, web UI) goes
   through one gate that enforces both; a command the wallbox already reports
-  is not written again, and a burst of commands collapses to the last one.
+  is not written again (a stop always is), and a burst of commands collapses
+  to the last one.
 - **Home Assistant discovery** as one retained device document: sensors,
   numbers (current limit, energy limit, failsafe), selects (phases, phase
   switching source), a switch (enable station) and buttons (unlock plug,

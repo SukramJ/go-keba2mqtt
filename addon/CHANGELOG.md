@@ -2,7 +2,21 @@
 
 ## What's Changed
 
+### Changed
+- A charging current of 0 set by Home Assistant or the web UI stays in force
+  until charging is started again: evcc's `maxcurrent` is remembered meanwhile
+  and evcc's `enable` starts it. A current above 0 set that way also counts as
+  enabled for evcc's next `maxcurrent`.
+
 ### Fixed
+- **A stop is always written**, also when the wallbox last reported no current,
+  and evcc's `enable=false` no longer waits for a register to be read. Every
+  other command is written when the last write went unanswered or the
+  wallbox's report is behind it, instead of being skipped as unchanged.
+- **The failsafe keepalive repeats the newest command.** It could write the
+  current from before a stop again, when the stop was on its way or the
+  wallbox had not taken it. A stop the wallbox did not take is now what the
+  keepalive repeats, and it never takes the place of a waiting command.
 - **Charging station enabled and session energy limit are written each time**
   they are sent. The wallbox has no register that reports them, so a value
   changed elsewhere (its own app, a restart) could not be corrected with the

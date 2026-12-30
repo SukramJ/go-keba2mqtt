@@ -45,9 +45,11 @@ shows up in evcc. A wallbox that is starting up is reported as `A`, not
 `F`: evcc would treat `F` as an error too, and a wallbox reboot is none.
 
 The bridge writes only what changes: a command that matches what the wallbox
-already reports costs nothing, and commands that arrive faster than the
+already reports costs nothing, except for a stop, which is always written, and commands that arrive faster than the
 wallbox's 5-second write interval are coalesced so that only the latest one
-is written.
+is written. A charging current of 0 set in Home Assistant or the web UI stays
+in force until evcc sends `enable` or a current is set there again; a
+`maxcurrent` meanwhile is only remembered.
 
 ## evcc.yaml
 
