@@ -399,3 +399,47 @@ func TestALongObjectWithAShortValueIsTaken(t *testing.T) {
 		return slices.Contains(f.bank.Writes(), modbustest.Write{Address: 5004, Value: 10000})
 	})
 }
+
+// The RFID card is in no public report as readable text, in neither of its
+// two spellings, and the profile names only the one the bridge publishes.
+func TestPublicReportsHideTheRFIDCard(t *testing.T) {
+	t.Parallel()
+	const uid, hex, decimal = 3570234960, "D4CD7650", "3570234960" // the guide's example, §3.6.1
+	f := startDiag(t, "RFID_ENABLE: true\n", 0, func(b *modbustest.Bank) {
+		b.SetUint32(keba.RegRFID.Address, uid)
+		b.SetUint32(keba.RegCableState.Address, 9) // unmapped: cuts a profile by itself
+	})
+	eventually(t, "the card", func() bool {
+		v, ok := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, "now", keba.KeyRFID))
+		return ok && v == hex
+	})
+	check := func(r *diagreport.Report) {
+		t.Helper()
+		pub, err := r.JSON(diagreport.Public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{hex, decimal} {
+			if strings.Contains(string(pub), s) || strings.Contains(r.Issue(), s) {
+				t.Errorf("public %s report shows the card as %s", r.Kind, s)
+			}
+		}
+		for _, c := range r.Device.Capabilities {
+			if c.Key == "1500" && c.Value != hex {
+				t.Errorf("the full profile shows %q, want %q", c.Value, hex)
+			}
+		}
+	}
+	check(f.waitReport(t, diagreport.KindDevice, diag.CodeValueUnmapped))
+
+	// A card first seen after the report was opened is named too.
+	rec := f.store.Begin(diagreport.KindDevice, diagreport.Begin{Subject: diag.Subject})
+	rec.SetDevice(f.c.profile(rec))
+	rec.Finish(nil)
+	list := f.store.List(diagreport.KindDevice)
+	r, err := f.store.Get(list[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(r)
+}

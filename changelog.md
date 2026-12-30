@@ -35,6 +35,9 @@
   a topic's refusals of one kind are reported once in 10 minutes, whatever the
   payload. At most 10 refusals are reported in that time, so the reports of
   commands the wallbox did not take are kept. The log still names each refusal.
+- **Diagnostic reports hide the RFID card in both spellings** (`RFID_ENABLE`):
+  the device profile no longer shows the register's decimal number beside the
+  card's UID, and the public variant hashes either.
 - **Charging station enabled and session energy limit are written each time**
   they are sent. The wallbox has no register that reports them, so a value
   changed elsewhere (its own app, a restart) could not be corrected with the

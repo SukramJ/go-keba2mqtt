@@ -118,9 +118,18 @@ func (c *Coordinator) identify(rec *diagreport.Recorder) {
 		rec.Identify("serial", id.serial)
 	}
 	c.mu.Lock()
-	tag, _ := c.values[keba.KeyRFID].(string)
+	raw := c.raw[keba.RegRFID.Address]
 	c.mu.Unlock()
-	rec.Identify("rfid", tag)
+	identifyRFID(rec, raw)
+}
+
+// identifyRFID names an RFID card in rec in both of its spellings: the
+// hexadecimal one the bridge publishes and the decimal one of the register.
+func identifyRFID(rec *diagreport.Recorder, raw uint32) {
+	if raw == 0 {
+		return // no card was used
+	}
+	rec.Identify("rfid", keba.FormatRFID(raw), strconv.FormatUint(uint64(raw), 10))
 }
 
 // startupStep runs fn as a step of the start report while it is open.
@@ -266,7 +275,7 @@ func (c *Coordinator) unmappedReport(trigger string) {
 	}
 	rec := c.diag.reports.Begin(diagreport.KindDevice, diagreport.Begin{Subject: diag.Subject, Model: c.model(), Trigger: trigger, KeepLog: true})
 	c.identify(rec)
-	rec.SetDevice(c.profile())
+	rec.SetDevice(c.profile(rec))
 	rec.Finish(nil)
 }
 
@@ -407,8 +416,9 @@ var profileCatalog = keba.NewCatalog(true)
 // profile is the wallbox's register excerpt from the last polls: every
 // register the catalog knows, its current value and what the bridge makes
 // of it. It reads nothing itself, so it never probes a register the
-// catalog does not know.
-func (c *Coordinator) profile() diagreport.DeviceProfile {
+// catalog does not know. It names the RFID card it shows in rec, the report
+// the profile goes into: a poll may have read it after identify.
+func (c *Coordinator) profile(rec *diagreport.Recorder) diagreport.DeviceProfile {
 	id := c.ident.Load()
 	c.mu.Lock()
 	raw := maps.Clone(c.raw)
@@ -469,6 +479,9 @@ func (c *Coordinator) profile() diagreport.DeviceProfile {
 			cp.Coverage, cp.Reason = diagreport.CoverageSkipped, "read failed: "+readErrs[reg.Address].Error()
 		case ok:
 			cp.Value = valueText(items, v, fw)
+			if items[0].RFID {
+				identifyRFID(rec, v)
+			}
 			for _, it := range items {
 				if _, err := keba.Decode(it, v, fw); errors.Is(err, keba.ErrUnknownCode) {
 					cp.Coverage, cp.Mapping = diagreport.CoverageUnknown, it.Key
@@ -511,11 +524,12 @@ func itemKeys(items []*keba.Item) string {
 }
 
 // valueText is a register's value as its items publish it, with the raw
-// value when it differs.
+// value when it differs. The RFID card has no raw value beside it: that is
+// the same number again.
 func valueText(items []*keba.Item, raw, fw uint32) string {
 	v, _ := keba.Decode(items[0], raw, fw)
 	s := fmt.Sprint(v)
-	if r := strconv.FormatUint(uint64(raw), 10); r != s {
+	if r := strconv.FormatUint(uint64(raw), 10); r != s && !items[0].RFID {
 		return s + " (raw " + r + ")"
 	}
 	return s
