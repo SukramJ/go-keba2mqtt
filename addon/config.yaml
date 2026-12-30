@@ -40,7 +40,7 @@ panel_title: KEBA
 ports:
   8080/tcp: null
 ports_description:
-  8080/tcp: "Diagnostic web UI (normally reached via Ingress)"
+  8080/tcp: "Diagnostic web UI (normally reached via Ingress; needs web_user and web_password)"
 
 # /ssl and /share, read-only, so mqtt_tls_ca can point at a CA bundle the user
 # keeps there (e.g. /ssl/ca.crt).
@@ -99,4 +99,6 @@ schema:
   failsafe_keepalive: int(0,600)
   language: "list(en|de)"
   web_enable: bool
+  web_user: "str?"
+  web_password: "password?"
   debug: bool

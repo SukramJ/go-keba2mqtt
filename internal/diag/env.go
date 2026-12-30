@@ -121,20 +121,41 @@ var SecretKeys = []string{"password", "mqtt_password", "web_password", "token", 
 
 // Identifiers are the configuration's identifying values the public
 // variant hashes in every report: the wallbox's address, the broker, the
-// accounts and the device name.
+// accounts, the names of the device and the instance, who may open the
+// page, and [MachineIdentifiers].
 func Identifiers(cfg *config.Config) []string {
-	return nonEmpty([]string{cfg.ModbusIP, cfg.MQTTServer, cfg.MQTTLogin, cfg.WebUser, cfg.DeviceName})
+	ids := []string{cfg.ModbusIP, cfg.MQTTServer, cfg.MQTTLogin, cfg.WebUser, cfg.DeviceName, cfg.MQTTTopic}
+	ids = slices.Concat(ids, cfg.WebAllowedHosts, cfg.WebTrustedProxies, cfg.WebAllowedPeers)
+	return append(particular(ids), MachineIdentifiers()...)
 }
 
-// nonEmpty drops empty identifiers.
-func nonEmpty(ids []string) []string {
-	out := ids[:0:0]
-	for _, id := range ids {
-		if strings.TrimSpace(id) != "" {
-			out = append(out, id)
-		}
+// MachineIdentifiers are the names of the computer the bridge runs on: its
+// host name, and the home directory with its user, which a path in the log
+// may show. They are known before the configuration is.
+func MachineIdentifiers() []string {
+	var ids []string
+	if host, err := os.Hostname(); err == nil {
+		ids = append(ids, host)
 	}
-	return out
+	if home, err := os.UserHomeDir(); err == nil && home != "/" && home != "/root" {
+		ids = append(ids, home, filepath.Base(home))
+	}
+	return particular(ids)
+}
+
+// commonNames are names any installation may have. They identify nobody,
+// and hashing them would make the log's own words unreadable.
+var commonNames = map[string]bool{
+	"keba": true, "keba2mqtt": true, "wallbox": true, "mqtt": true, "homeassistant": true,
+	"localhost": true, "core-mosquitto": true, "nonroot": true,
+}
+
+// particular drops the empty and the common names.
+func particular(names []string) []string {
+	return slices.DeleteFunc(names, func(n string) bool {
+		n = strings.ToLower(strings.TrimSpace(n))
+		return n == "" || commonNames[n]
+	})
 }
 
 // ProbeCandidates are the unit ids the probe tries, the configured one

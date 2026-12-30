@@ -112,6 +112,22 @@ export KEBA_LANGUAGE KEBA_DEBUG
 KEBA_WEB_ENABLE="$(bashio::config 'web_enable')"
 export KEBA_WEB_ENABLE
 export KEBA_WEB_BIND="0.0.0.0:8080"
+# Ingress connects from the Supervisor's address, under whatever name Home
+# Assistant is opened by.
+export KEBA_WEB_TRUSTED_PROXIES="172.30.32.2/32"
+if bashio::config.has_value 'web_user'; then
+  KEBA_WEB_USER="$(bashio::config 'web_user')"
+  export KEBA_WEB_USER
+fi
+# Without a password the page serves Ingress only, also when its port is
+# mapped. One of the two options without the other is refused by the
+# daemon's config validation.
+if bashio::config.has_value 'web_password'; then
+  KEBA_WEB_PASSWORD="$(bashio::config 'web_password')"
+  export KEBA_WEB_PASSWORD
+else
+  export KEBA_WEB_ALLOWED_PEERS="172.30.32.2/32"
+fi
 
 # The diagnostic reports (web UI → Diagnostics) live on the add-on's /data
 # volume, so they survive a restart.

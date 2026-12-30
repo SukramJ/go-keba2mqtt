@@ -29,7 +29,8 @@ MQTT_LOGIN: "" # (override: env KEBA_MQTT_LOGIN)
 MQTT_PASSWORD: "" # (override: env KEBA_MQTT_PASSWORD)
 MQTT_TOPIC: keba # Instance name, the first level of every topic.
 #                  Two wallboxes = two instances = two names.
-# MQTT_MAINTENANCE: true     # <name>/maintenance/set/loglevel, .../set/restart and
+# MQTT_MAINTENANCE: true     # <name>/maintenance/set/loglevel, .../set/restart (needs a
+#                            # container or KEBA_SUPERVISED=1, see README) and
 #                            # <name>/maintenance/stats. Anyone who may publish on the
 #                            # broker can use them; secure the broker or set false.
 # MQTT_STATS_INTERVAL: 60    # Seconds between <name>/maintenance/stats; 0 = off
@@ -76,6 +77,14 @@ WEB_ENABLE: false # Embedded diagnostic web UI
 WEB_BIND: 127.0.0.1:8080 # Listen address (0.0.0.0:8080 for LAN access)
 WEB_USER: "" # HTTP basic auth (both empty = no auth)
 WEB_PASSWORD: "" # (override: env KEBA_WEB_PASSWORD)
+# Without a user and a password the page answers for its IP address and
+# localhost. Set the first key when it is opened by a name or through a reverse
+# proxy. In the environment, separate the entries with commas.
+# WEB_ALLOWED_HOSTS: []      # Names the page is opened by, without a port: [nas.local]
+# WEB_TRUSTED_PROXIES: []    # Addresses or CIDR prefixes of proxies that sign their
+#                            # users in and pass the Host header on: ["192.168.1.10"]
+# WEB_ALLOWED_PEERS: []      # Addresses or CIDR prefixes that may connect, a proxy
+#                            # included: ["192.168.1.0/24"]; empty = every address
 
 # --- General -------------------------------------------------------------------
 LANGUAGE: en # Display language of Home Assistant names and the web UI: en, de

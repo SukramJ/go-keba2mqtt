@@ -90,9 +90,24 @@ func applyDefaults(c *Config, raw map[string]any) {
 	if c.WebBind == "" {
 		c.WebBind = DefaultWebBind
 	}
+	c.WebAllowedHosts = normalizeList(c.WebAllowedHosts)
+	c.WebTrustedProxies = normalizeList(c.WebTrustedProxies)
+	c.WebAllowedPeers = normalizeList(c.WebAllowedPeers)
 	if c.Language == "" {
 		c.Language = DefaultLanguage
 	}
+}
+
+// normalizeList trims every entry and drops the empty ones; an empty
+// result is nil.
+func normalizeList(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // NormalizeHASSBaseTopic trims a trailing slash off the Home Assistant
