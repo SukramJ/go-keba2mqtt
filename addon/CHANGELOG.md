@@ -1,3 +1,13 @@
+# Unreleased
+
+## What's Changed
+
+### Fixed
+- **Charging station enabled and session energy limit are written each time**
+  they are sent. The wallbox has no register that reports them, so a value
+  changed elsewhere (its own app, a restart) could not be corrected with the
+  value the bridge had written last.
+
 # Version 1.1.0 (2026-12-30)
 
 ## What's Changed

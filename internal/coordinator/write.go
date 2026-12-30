@@ -359,21 +359,18 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 }
 
 // alreadyAt reports whether the wallbox already holds raw for it: its
-// read register reports the matching value, or — for a write-only item
-// — this process wrote exactly raw last. Actions are never skipped.
+// read register reports the matching value. An item without a read register
+// is always written: something else may have changed it, and nothing would
+// tell. So is an action.
 //
 // It is what makes repeated commands free: each write the P40 takes
 // costs 5 s of the write interval.
 func (c *Coordinator) alreadyAt(it *keba.Item, raw uint16) bool {
-	if it.Kind == keba.KindAction {
+	if it.Kind == keba.KindAction || it.Read == nil {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if it.Read == nil {
-		last, ok := c.written[it.Key]
-		return ok && last == raw
-	}
 	cur, ok := c.raw[it.Read.Address]
 	if !ok {
 		return false
