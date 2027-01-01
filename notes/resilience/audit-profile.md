@@ -143,8 +143,8 @@ numbers.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/keba/catalog.go`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | |
-| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/keba2mqtt/main.go`, `internal/coordinator/` | E, I, L | |
-| 3 | The wallbox goes and comes back, at start or while running, with commands in between | `internal/coordinator/`, `internal/keba/`, `internal/evcc/` | E, H, I | |
-| 4 | The bridge starts, stops, crashes or cannot write | `cmd/keba2mqtt/main.go`, `internal/coordinator/coordinator.go`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | |
-| 5 | Months of running, with many commands and callbacks that wait | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H | |
+| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/keba/catalog.go`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | 2027-01-01, 71c7242 |
+| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/keba2mqtt/main.go`, `internal/coordinator/` | E, I, L | 2027-01-01, 71c7242 |
+| 3 | The wallbox goes and comes back, at start or while running, with commands in between | `internal/coordinator/`, `internal/keba/`, `internal/evcc/` | E, H, I | 2027-01-01, 71c7242 |
+| 4 | The bridge starts, stops, crashes or cannot write | `cmd/keba2mqtt/main.go`, `internal/coordinator/coordinator.go`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | 2027-01-01, 71c7242 |
+| 5 | Months of running, with many commands and callbacks that wait | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H | 2027-01-01, 71c7242 |
