@@ -44,7 +44,7 @@ func (f *fakeBackend) Snapshot() state.Snapshot {
 func (f *fakeBackend) Health() state.Health {
 	return state.Health{
 		Status: "ok", Version: "0.2.0", ModbusConnected: true, ModbusAddr: "10.0.0.7:502",
-		MQTTServer: "broker:1883", MQTTTopic: "keba", Serial: "18416854", Firmware: "1.2.1", StartedAt: t0,
+		MQTTConnected: true, MQTTServer: "broker:1883", MQTTTopic: "keba", Serial: "18416854", Firmware: "1.2.1", StartedAt: t0,
 	}
 }
 

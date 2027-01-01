@@ -27,7 +27,7 @@ diagnostic reports can be lost.
 | Configuration | add-on: `/data/options.json`, written by the Supervisor; service: `/etc/go-keba2mqtt/config.yaml`, `0640`; container: `/config/keba2mqtt/config.yaml` or environment | by the user or the first run of the installer, never by the bridge | by the user | none | `internal/config/load.go`, `script/install.sh`, `script/run.sh` |
 | Diagnostic reports | `diagreports` under `KEBA_DATA_DIR` (add-on: `/data`), else under `$XDG_STATE_HOME/keba2mqtt` (service: `/var/lib/go-keba2mqtt`), else memory | when a report is kept | no | `diagreport/v1` | `diag.Dir`, `openReports` in `cmd/keba2mqtt/main.go` |
 | Failsafe values and last current | the wallbox | on a command; the keepalive repeats the current | by the next command | belongs to the wallbox | `internal/keba`, `keepalive` in `internal/coordinator` |
-| Current to repeat, evcc's `enable` and `maxcurrent`, waiting writes | memory | on each command | no; empty after a start, until a command comes | none | `internal/coordinator/write.go` |
+| Current to repeat, a stop that is owed, evcc's `enable` and `maxcurrent`, waiting writes | memory | on each command | no; empty after a start, until a command comes | none | `internal/coordinator/write.go` |
 | Discovery document, status items, `connected`, `info`, `maintenance/stats`, `maintenance/report` | broker, retained | on a change and after every connect | yes, from the wallbox; `charging_enabled` and `energy_limit` have no read register and hold the last written value | `unique_id` `keba_<serial>_<key>` | `internal/hass`, `PublishOnline` |
 
 ## Supported upgrades
@@ -45,7 +45,9 @@ diagnostic reports can be lost.
 
 The oldest version an upgrade starts from is not stated. Topics and ids are the
 same in every release. What clears the old retained topics after a change of
-`MQTT_TOPIC`, `HASS_BASE_TOPIC` or the wallbox is not stated.
+`HASS_BASE_TOPIC` or the wallbox is not stated; the old name's topics after a
+change of `MQTT_TOPIC` stay and the user clears them (`README.md`). The topics of
+switched-off options are cleared at a start (`clearSwitchedOff`).
 
 ## Decided by the owner
 
@@ -65,16 +67,16 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, readable CA file | the process ends with exit 1 | read at start only | `loadConfig`, `cmd/keba2mqtt/main.go` |
-| MQTT broker | tried again after 1 s, growing to 30 s, without end; the web page starts after the first connect | go-mqtt reconnects; then `connected`, `info`, all cached status items and the discovery document go out again | `startMQTT`, `PublishOnline` |
-| Wallbox | tried again after 1 s, growing to 30 s, then the serial number is read every 10 s until it comes; `connected` is 1 | reconnect every 5 s; `connected` is 1 and `online` false, so the entities are unavailable; a write is tried 3 times, then reported | `retryWithBackoff`, `waitForStatic`, `modbusWatchdog` |
-| Home Assistant | after `HASS_BIRTH_GRACETIME` (15 s) the bridge goes on | its birth message sends the document again | `waitForHASSBirth`, `discoveryRepublisher` |
+| MQTT broker | tried again after 1 s, growing to 30 s, without end; the web page and the wallbox do not wait for it | go-mqtt reconnects; then `connected`, `info`, all cached status items and the discovery document go out again | `startMQTT`, `PublishOnline` |
+| Wallbox | tried again after 1 s, growing to 30 s, then the serial number is read every 10 s until it comes; `connected` is 1; a stop that arrives meanwhile is kept | reconnect every 5 s; `connected` is 1 and `online` false, so the entities are unavailable; a write is tried 3 times, then reported, a stop is made up for; the serial number is read again before anything is written, and another one ends the process | `retryWithBackoff`, `waitForStatic`, `modbusWatchdog` |
+| Home Assistant | after `HASS_BIRTH_GRACETIME` (15 s) the bridge goes on | its birth message sends the document again | `discoveryLoop` |
 | evcc | nothing waits for it | the keepalive ends after its maximum age; a stop is repeated without limit | `keepalive` |
-| Free web port | the web server's error ends the process | does not apply | `internal/web` |
+| Free web port | logged as an error, tried again after 1 s, growing to 30 s; the bridge goes on | does not apply | `internal/web` |
 | Supervisor, systemd or Docker | the add-on manifest names no watchdog; systemd: `Restart=always` after 5 s; container: the user's restart policy, health check every 60 s | the same | `addon/config.yaml`, `script/install.sh`, `Dockerfile` |
 
-On a stop the loops end first, then the commands (2 s), the wallbox
-connection, and `connected` 0 with the broker connection (3 s). systemd waits
-10 s.
+On a stop the loops end first (the web server takes up to 5 s beside them), then
+the commands and the reports in work (2 s), and `connected` 0 with the broker
+connection (3 s). systemd and Docker wait 10 s.
 
 ## Promises
 
@@ -95,7 +97,7 @@ connection, and `connected` 0 with the broker connection (3 s). systemd waits
 | Waiting writes | 32, one per register, the oldest goes | `writeQueue` |
 | Values without a name | 256 | `unmappedSeen` |
 | Reports | 20 per kind; refused commands take half at most | go-bridgeui, `internal/coordinator/diag.go` |
-| `/opt/go-keba2mqtt.bak.<time>`, one per installer run | not stated | `script/install.sh` |
+| `/opt/go-keba2mqtt.bak.<time>` | the newest one | `script/install.sh` |
 | Log | journal, Supervisor or Docker; the bridge writes no log file | |
 
 ## Checks that already run
@@ -107,6 +109,9 @@ uses a real broker, loads what an older release left, or runs for hours.
 | --- | --- | --- |
 | `test` job: `TestStartMQTTRetries`, `TestStartMQTTStopsOnCancel` | a broker that is missing at start | a broker that goes later |
 | `test` job: `TestAConnectClosesTheBreaker` | publishes work at once after a reconnect | which topics go out again |
+| `test` job: `TestThePageRunsWithoutABroker`, `TestATakenWebPortDoesNotEndTheBridge` | the whole daemon without a broker, or without its port | a real broker |
+| `test` job: `internal/coordinator/resilience_test.go` | the wallbox away, silent, updated or replaced; an owed stop; a refused subscription; a birth | a real wallbox |
+| `test` job: `TestAFailedUpdateLeavesTheOldVersionRunning`, `TestAnUpdateKeepsOneBackup` | the installer's swap and its way back, with `systemctl` replaced | systemd itself |
 | `test` job: `TestTheKeepaliveEndsWithoutCommands`, `TestTheKeepaliveRepeatsAStopWithoutLimit` | the age limit, and a stop after a day | a restart of the bridge |
 | `test` job: `TestACommandIsWrittenAfterALostAnswer` | a write that arrived while its answer was lost | the reconnect of `modbusWatchdog` |
 | `test` job: `TestDocumentTopicsAndIdentity` | the form of ids and topics for every item | the key list against an older release |
@@ -122,6 +127,10 @@ uses a real broker, loads what an older release left, or runs for hours.
 | The keepalive has a maximum age by default | `changelog.md`, 1.2.0 |
 | A stop is repeated without limit | `changelog.md`, 1.2.0; `docs/evcc.md` |
 | The restart command is refused in the add-on | `addon/DOCS.md` |
+| A stop that is owed is kept in memory only; other commands are dropped after three attempts | `README.md` |
+| A renewed CA file needs a restart | `README.md` |
+| A power cut between the two renames of the installer leaves the program only in its backup; running the installer again repairs it | here |
+| The evcc values have no time limit: they are published on a change only, so one would expire while nothing is wrong | here |
 
 ## Slices
 

@@ -45,6 +45,8 @@ type stubMQTT struct {
 	retained map[string][]byte
 	log      []string
 	handlers map[string]mqtt.MessageHandler
+	// refuse, when set, decides an error per subscribed filter.
+	refuse func(filter string) error
 }
 
 func newStubMQTT() *stubMQTT {
@@ -68,6 +70,11 @@ func (s *stubMQTT) Publish(_ context.Context, topic string, payload []byte, _ mq
 func (s *stubMQTT) Subscribe(_ context.Context, filter string, _ mqtt.QoS, h mqtt.MessageHandler, _ ...mqtt.SubscribeOption) (mqtt.SubscribeResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.refuse != nil {
+		if err := s.refuse(filter); err != nil {
+			return mqtt.SubscribeResult{}, err
+		}
+	}
 	s.handlers[filter] = h
 	return mqtt.SubscribeResult{}, nil
 }
@@ -174,6 +181,12 @@ type fixture struct {
 	cfg    *config.Config
 	// clock is added to the time the coordinator sees, in nanoseconds.
 	clock *atomic.Int64
+	// client is the connection to the simulated wallbox.
+	client *modbus.Client
+	// ended receives what Run returned; stopped says a test took it.
+	ended   chan error
+	stopped bool
+	cancel  context.CancelFunc
 }
 
 func start(t *testing.T, extraYAML string) *fixture {
@@ -219,8 +232,36 @@ func (d *faultyDevice) ReadItems(ctx context.Context, items []*keba.Item, firmwa
 	return r
 }
 
+func (d *faultyDevice) ReadRegister(ctx context.Context, reg *keba.Register) (uint32, error) {
+	if d.read != nil {
+		if err := d.read(&keba.Item{Read: reg}); err != nil {
+			return 0, err
+		}
+	}
+	return d.Device.ReadRegister(ctx, reg)
+}
+
 // startWith is start with a wallbox tweak may change before the first request.
 func startWith(t *testing.T, extraYAML string, tweak func(*faultyDevice, *modbustest.Bank)) *fixture {
+	t.Helper()
+	f := boot(t, extraYAML, func(s *setup) {
+		if tweak != nil {
+			tweak(s.device, s.bank)
+		}
+	})
+	f.waitVal(t, f.topic("now", keba.KeyChargingState), "Charging")
+	return f
+}
+
+// setup is what a test may change before the coordinator runs.
+type setup struct {
+	device *faultyDevice
+	bank   *modbustest.Bank
+	broker *stubMQTT
+}
+
+// boot starts the coordinator and waits for nothing.
+func boot(t *testing.T, extraYAML string, tweak func(*setup)) *fixture {
 	t.Helper()
 	if !strings.Contains(extraYAML, "REFRESH_NOW") {
 		extraYAML += "REFRESH_NOW: 1\n"
@@ -229,18 +270,17 @@ func startWith(t *testing.T, extraYAML string, tweak func(*faultyDevice, *modbus
 MODBUS_IP: 127.0.0.1
 MQTT_SERVER: broker
 HASS_ENABLE: true
-HASS_BIRTH_GRACETIME: 0
-`+extraYAML), nil)
+`+graceZero(extraYAML)+extraYAML), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bank, cl := sim(t)
 	device := &faultyDevice{Device: keba.NewDevice(cl, keba.WithIntervals(time.Millisecond, 20*time.Millisecond))}
-	if tweak != nil {
-		tweak(device, bank)
-	}
 	clock := &atomic.Int64{}
 	broker := newStubMQTT()
+	if tweak != nil {
+		tweak(&setup{device: device, bank: bank, broker: broker})
+	}
 	log := slog.New(slog.DiscardHandler)
 	haCfg := HARuntimeConfig(cfg, log)
 	newRT := func() *publisher.Runtime { return publisher.New(hagomqtt.Split(broker, broker), haCfg) }
@@ -264,15 +304,25 @@ HASS_BIRTH_GRACETIME: 0
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
+	f := &fixture{c: c, broker: broker, bank: bank, cfg: cfg, clock: clock, client: cl, ended: done, cancel: cancel}
 	t.Cleanup(func() {
 		cancel()
+		if f.stopped {
+			return
+		}
 		if err := <-done; err != nil {
 			t.Errorf("Run: %v", err)
 		}
 	})
-	f := &fixture{c: c, broker: broker, bank: bank, cfg: cfg, clock: clock}
-	f.waitVal(t, f.topic("now", keba.KeyChargingState), "Charging")
 	return f
+}
+
+// graceZero switches the birth grace period off unless yaml names one.
+func graceZero(yaml string) string {
+	if strings.Contains(yaml, "HASS_BIRTH_GRACETIME") {
+		return ""
+	}
+	return "HASS_BIRTH_GRACETIME: 0\n"
 }
 
 func (f *fixture) topic(group, key string) string {

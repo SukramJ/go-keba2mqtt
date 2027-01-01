@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"sukramj.dev/go-hamqtt/publisher"
+	"sukramj.dev/go-modbus/protocol"
 
 	"github.com/SukramJ/go-keba2mqtt/internal/diag"
 	"github.com/SukramJ/go-keba2mqtt/internal/evcc"
@@ -183,6 +184,7 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 			c.reportCommand(ctx, j, err, start)
 		}
 		if err != nil {
+			c.noteFailedStop(j, err)
 			attrs := []any{slog.String("command", j.desc), slog.String("err", err.Error())}
 			if j.topic != "" {
 				attrs = append(attrs, slog.String("topic", j.topic), slog.String("payload", j.payload))
@@ -224,8 +226,117 @@ func isTransient(err error) bool {
 		!errors.Is(err, keba.ErrNotWritable) &&
 		!errors.Is(err, keba.ErrUnknownItem) &&
 		!errors.Is(err, evcc.ErrCommand) &&
+		!errors.Is(err, ErrWallboxReplaced) &&
 		!errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded)
+}
+
+// noteFailedStop remembers a stop that could not be written although the
+// wallbox would have taken it: the car must not go on charging for that. A
+// stop the wallbox refused is not repeated.
+func (c *Coordinator) noteFailedStop(j *writeJob, err error) {
+	if j.item == nil || j.item.Write != keba.RegSetChargingCurrent || !isTransient(err) {
+		return
+	}
+	if _, refused := errors.AsType[*protocol.ExceptionError](err); refused {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.currentCmd == nil || *c.currentCmd != 0 || c.stopOwed {
+		return
+	}
+	c.stopOwed = true
+	c.log.Warn("coordinator.stop_owed", slog.String("note", "written as soon as the wallbox answers, unless a new current is commanded"))
+}
+
+// makeUpStop queues the stop that is owed, if one is, now that the wallbox
+// answers. A command waiting for the register decides instead.
+func (c *Coordinator) makeUpStop() {
+	c.mu.Lock()
+	owed := c.stopOwed
+	c.mu.Unlock()
+	if !owed {
+		return
+	}
+	cur := c.deps.Catalog.Item(keba.KeyChargingCurrent)
+	c.writes.pushFree(&writeJob{
+		target: strconv.Itoa(int(cur.Write.Address)),
+		desc:   "stop made up after the outage",
+		item:   cur,
+		run: func(ctx context.Context) error {
+			c.mu.Lock()
+			owed := c.stopOwed
+			c.mu.Unlock()
+			if !owed {
+				return nil
+			}
+			return c.writeCurrent(ctx, cur, 0)
+		},
+	})
+}
+
+// earlyStop is a stop that arrived before the wallbox's identity was read.
+type earlyStop struct {
+	cmd publisher.Command
+	v   publisher.SetValue
+}
+
+// tooEarly refuses a command that arrives before the identity is known, with
+// a line in the log and a report. A stop is kept and carried out once the
+// wallbox has been read, unless a start follows it; its serial is compared
+// then. It reports false when the identity has become known meanwhile.
+func (c *Coordinator) tooEarly(cmd publisher.Command, v publisher.SetValue) bool {
+	stop, start := currentIntent(cmd, v)
+	c.mu.Lock()
+	if c.ident.Load() != nil {
+		c.mu.Unlock()
+		return false
+	}
+	switch {
+	case stop:
+		c.early = &earlyStop{cmd: cmd, v: v}
+	case start:
+		c.early = nil
+	}
+	c.mu.Unlock()
+	topic, payload := clip(cmd.Topic, maxLogTopic), clip(string(cmd.Payload), maxSetText)
+	if stop {
+		c.log.Warn("coordinator.stop_owed", slog.String("topic", topic), slog.String("payload", payload),
+			slog.String("note", "the wallbox has not been read yet; written once it has, unless a start follows"))
+		return true
+	}
+	c.log.Warn(diag.EventSetRejected, slog.String("topic", topic),
+		slog.String("payload", payload), slog.String("err", ErrNotReady.Error()))
+	c.reportRefusal(topic, topic, payload, &diag.Refusal{Event: diag.EventSetRejected, Cause: ErrNotReady})
+	return true
+}
+
+// currentIntent says whether a command stops charging or starts it.
+func currentIntent(cmd publisher.Command, v publisher.SetValue) (stop, start bool) {
+	if len(cmd.Wildcards) != 3 || v.Structured() || len(v.Text) > maxSetText {
+		return false, false
+	}
+	switch group, key := cmd.Wildcards[1], cmd.Wildcards[2]; {
+	case group == string(keba.GroupNow) && key == keba.KeyChargingCurrent:
+		f, err := strconv.ParseFloat(strings.TrimSpace(v.Text), 64)
+		return err == nil && f == 0, err == nil && f > 0
+	case group == evcc.Group && key == evcc.CmdEnable:
+		on, err := evcc.ParseBool(v.Text)
+		return err == nil && !on, err == nil && on
+	}
+	return false, false
+}
+
+// replayEarlyStop carries out the stop tooEarly kept.
+func (c *Coordinator) replayEarlyStop(ctx context.Context) {
+	c.mu.Lock()
+	e := c.early
+	c.early = nil
+	c.mu.Unlock()
+	if e != nil {
+		c.onSet(ctx, e.cmd, e.v)
+	}
 }
 
 // --- inbound `set` ----------------------------------------------------------
@@ -252,8 +363,11 @@ func clip(s string, n int) string {
 // A command for another serial belongs to a sibling instance on the same
 // broker and is ignored.
 func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publisher.SetValue) {
+	if c.ident.Load() == nil && c.tooEarly(cmd, v) {
+		return
+	}
 	id := c.ident.Load()
-	if id == nil || len(cmd.Wildcards) != 3 || cmd.Wildcards[0] != id.serial {
+	if len(cmd.Wildcards) != 3 || cmd.Wildcards[0] != id.serial {
 		return
 	}
 	group, key := cmd.Wildcards[1], cmd.Wildcards[2]
@@ -345,7 +459,8 @@ func (c *Coordinator) Write(ctx context.Context, key, value string) error {
 	case err := <-j.reply:
 		return err
 	case <-ctx.Done():
-		return ctx.Err()
+		// The queue keeps the command: the page must not say it failed.
+		return fmt.Errorf("coordinator: %s is still under way and may yet be written: %w", j.desc, ctx.Err())
 	}
 }
 
@@ -415,8 +530,17 @@ func (c *Coordinator) itemJob(it *keba.Item, text string) (*writeJob, error) {
 func (c *Coordinator) writeCurrent(ctx context.Context, cur *keba.Item, raw uint16) error {
 	c.mu.Lock()
 	c.currentCmd = &raw
+	if raw != 0 {
+		c.stopOwed = false
+	}
 	c.mu.Unlock()
-	return c.writeItem(ctx, cur, raw, nil, false)
+	err := c.writeItem(ctx, cur, raw, nil, false)
+	if err == nil && raw == 0 {
+		c.mu.Lock()
+		c.stopOwed = false
+		c.mu.Unlock()
+	}
+	return err
 }
 
 // writeItem writes one raw value, unless the wallbox already holds it,
@@ -426,6 +550,9 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 	if !force && c.alreadyAt(it, raw) {
 		c.log.Debug("coordinator.write_skipped_unchanged", slog.String("item", it.Key), slog.Int("raw", int(raw)))
 		return nil
+	}
+	if err := c.confirmWallbox(ctx); err != nil {
+		return err
 	}
 	// Without an answer the wallbox may have taken the value or not, so the
 	// item stays unsettled until a write is acknowledged.
@@ -556,6 +683,7 @@ func (c *Coordinator) evccJob(key, text string) (*writeJob, error) {
 				// before it is no longer the commanded one.
 				c.mu.Lock()
 				c.currentCmd = nil
+				c.stopOwed = false
 				c.mu.Unlock()
 				return err
 			}

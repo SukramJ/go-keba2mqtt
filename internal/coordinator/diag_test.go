@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type diagFixture struct {
 	store   *diagreport.Store
 	startup *diagreport.Recorder
 	log     *slog.Logger
+	// stop ends Run and waits for it.
+	stop func()
 }
 
 // startDiag runs the coordinator against the simulated P40 with the
@@ -121,11 +124,12 @@ REFRESH_NOW: 1
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		<-done
 	})
-	return &diagFixture{c: c, broker: broker, bank: bank, cfg: cfg, store: store, startup: startup, log: log}
+	t.Cleanup(stop)
+	return &diagFixture{stop: stop, c: c, broker: broker, bank: bank, cfg: cfg, store: store, startup: startup, log: log}
 }
 
 // waitReport waits for a report of kind with code and returns it.
