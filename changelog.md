@@ -1,4 +1,4 @@
-# Unreleased
+# Version 1.3.0 (2027-01-01)
 
 ## What's Changed
 
