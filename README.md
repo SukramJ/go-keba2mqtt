@@ -83,10 +83,20 @@ so with `KEBA_SUPERVISED=1`, so that `<name>/maintenance/set/restart` works. A
 unit of your own needs both lines (`Environment=KEBA_SUPERVISED=1`); without
 the variable the restart command is refused.
 
+To update, run the same command again. The new version is laid out beside the
+running one and put in place at the end; when it does not start, the installer
+puts the version before it back. That version stays in
+`/opt/go-keba2mqtt.bak.<time>`; older ones are removed.
+
+To go back to an older release, name it: `… | sudo bash -s -- 1.2.0`. Keep a
+copy of `config.yaml` from before the update for that: an older release refuses
+or ignores options it does not know.
+
 ### Docker
 
 ```bash
-docker run --rm -d --name keba2mqtt \
+docker run -d --restart unless-stopped --name keba2mqtt \
+  -v keba2mqtt-data:/data -e KEBA_DATA_DIR=/data \
   -e KEBA_MODBUS_IP=192.168.1.50 \
   -e KEBA_MQTT_SERVER=192.168.1.10 \
   -e KEBA_HASS_ENABLE=true \
@@ -165,7 +175,8 @@ can be overridden by `KEBA_<KEY>`.
 | `DEBUG` | `false` | verbose logging |
 
 `MQTT_TLS_CA` is verified at start: a missing or unusable file stops the
-daemon with the file named. `MQTT_TLS_CA` / `MQTT_TLS_INSECURE` without
+daemon with the file named. It is read at the start only, so restart the bridge
+when the CA is renewed. `MQTT_TLS_CA` / `MQTT_TLS_INSECURE` without
 `MQTT_TLS` have no effect and are warned about. `MQTT_SSL` /
 `MQTT_SSL_INSECURE` (up to 0.2.0) were renamed to `MQTT_TLS` /
 `MQTT_TLS_INSECURE`; a configuration that still sets an old key — in the
@@ -258,8 +269,8 @@ stay in memory. In a container, mount a volume and set `KEBA_DATA_DIR`.
 | `<name>/status/<serial>/static/<key>` | identity, every `REFRESH_STATIC` |
 | `<name>/status/<serial>/evcc/<key>` | the evcc profile (`EVCC_ENABLE`) |
 | `<name>/set/<serial>/<group>/<key>` | commands |
-| `<name>/status/<serial>/online` | `true` while the wallbox answers |
-| `<name>/connected` | `2` wallbox reachable · `1` broker only · `0` bridge down (Last Will) |
+| `<name>/status/<serial>/online` | `true` while the wallbox answers; an open connection alone does not count |
+| `<name>/connected` | `2` wallbox answers · `1` broker only · `0` bridge down (Last Will) |
 | `<name>/info`, `<name>/maintenance/…` | instance info, log level, restart, stats |
 | `<name>/maintenance/set/report` | any payload: cuts the wallbox's device profile report in the background, without the web UI |
 | `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `outcome`, `code`, `responsibility`, `summary`, …) — for a Home Assistant notification |
@@ -286,6 +297,20 @@ selects also accept the German label.
 
 `charging_enabled` and `energy_limit` have no read register; their status
 is the last value written successfully.
+
+A command that cannot be written is tried three times and then dropped, with
+one exception: a stop (a charging current of 0, or evcc's `enable=false`) is
+made up for once as soon as the wallbox answers again, unless a later command
+starts the charging. This is kept in memory only.
+
+At a start the bridge clears the topics of options that are switched off:
+`now/rfid` without `RFID_ENABLE`, the `evcc` group without `EVCC_ENABLE`. After
+a change of `MQTT_TOPIC` the retained topics under the old name stay on the
+broker; clear them there.
+
+Topics and the Home Assistant device are keyed on the serial number. When
+another wallbox answers at `MODBUS_IP`, the bridge ends with an error and, once
+started again, serves it as a device of its own.
 
 ## Development
 

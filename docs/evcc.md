@@ -184,6 +184,8 @@ current does not start a wallbox that evcc or Home Assistant stopped. Set
   current after the maximum age.
 - A stop stays in force while evcc is down, and while a restarted evcc is
   silent until it next starts a charge.
+- A stop that could not be written, because the wallbox was away, is written once
+  when it answers again, unless charging was started in between.
 - A current above 0 set by hand in Home Assistant or the web UI is one command. Repeat
   it with an automation, or set `FAILSAFE_KEEPALIVE_MAX_AGE: 0`: the keepalive
   then has no limit, and the failsafe engages only when the bridge stops.

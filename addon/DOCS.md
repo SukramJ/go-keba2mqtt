@@ -19,6 +19,9 @@ add-on's MQTT topics instead (see *evcc* below).
    entities appear automatically.
 3. **Start** the add-on and open its **Web UI** to watch the live values.
 
+Switch on **Watchdog** on the add-on's page, so that Home Assistant starts the
+add-on again after a crash.
+
 ## Options reference
 
 | Option | Type | Default | Description |
@@ -72,6 +75,7 @@ set, the add-on does not start, and its log names `WEB_USER and WEB_PASSWORD`.
   are mapped read-only into the add-on, e.g. with the Samba or File editor
   add-on — and set `mqtt_tls_ca` to its path, e.g. `/ssl/ca.crt`. A missing
   or unusable file stops the add-on at start with the file named in the log.
+  Restart the add-on after the CA was renewed.
 - **Auto-detected broker:** with `mqtt_server` empty the add-on connects via
   TLS when the Home Assistant MQTT service reports it; `mqtt_tls_ca` /
   `mqtt_tls_insecure` apply to it too.

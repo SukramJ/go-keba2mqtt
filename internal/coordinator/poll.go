@@ -27,7 +27,8 @@ import (
 // gate and make the order in which they get through it an accident. Here
 // every pass starts with the `now` group, and a group is due again
 // REFRESH_<GROUP> after its previous read STARTED, so a slow read does
-// not push the schedule back.
+// not push the schedule back. After a reconnect every group is due at once,
+// the static one first: it says whether the firmware is still the same.
 func (c *Coordinator) pollLoop(ctx context.Context) error {
 	cfg := c.deps.Cfg
 	every := map[keba.Group]time.Duration{
@@ -43,6 +44,7 @@ func (c *Coordinator) pollLoop(ctx context.Context) error {
 		slog.Duration("config", every[keba.GroupConfig]),
 		slog.Duration("static", every[keba.GroupStatic]))
 	configEvery := every[keba.GroupConfig]
+	groups := keba.Groups
 	for {
 		// A learn recording follows the settings too: while one runs, the
 		// config group is read as often as the now group.
@@ -50,7 +52,7 @@ func (c *Coordinator) pollLoop(ctx context.Context) error {
 		if c.diag.recordings.Load() > 0 {
 			every[keba.GroupConfig] = min(configEvery, every[keba.GroupNow])
 		}
-		for _, g := range keba.Groups {
+		for _, g := range groups {
 			select {
 			case <-ctx.Done():
 				return nil
@@ -60,8 +62,11 @@ func (c *Coordinator) pollLoop(ctx context.Context) error {
 				continue
 			}
 			last[g] = c.deps.Now()
-			c.pollGroup(ctx, g)
+			if err := c.pollGroup(ctx, g); err != nil {
+				return err
+			}
 		}
+		groups = keba.Groups
 		next := time.Duration(1<<63 - 1)
 		for _, g := range keba.Groups {
 			next = min(next, last[g].Add(every[g]).Sub(c.deps.Now()))
@@ -75,18 +80,27 @@ func (c *Coordinator) pollLoop(ctx context.Context) error {
 			t.Stop()
 			return nil
 		case <-t.C:
+		case <-c.repoll:
+			t.Stop()
+			clear(last)
+			groups = afterReconnect
 		}
 	}
 }
 
-// pollGroup reads one group and publishes what it got.
-func (c *Coordinator) pollGroup(ctx context.Context, g keba.Group) {
+// afterReconnect is the order of the first poll on a new connection.
+var afterReconnect = []keba.Group{keba.GroupStatic, keba.GroupNow, keba.GroupConfig}
+
+// pollGroup reads one group and publishes what it got. Its only error is
+// [ErrWallboxReplaced].
+func (c *Coordinator) pollGroup(ctx context.Context, g keba.Group) error {
 	log := c.log.With(slog.String("group", string(g)))
 	if !c.deps.Device.IsConnected() {
 		log.Debug("coordinator.poll_skipped_disconnected")
-		return
+		return nil
 	}
 	done := c.pollAttempt(g)
+	link := c.linkGen.Load()
 	r := c.deps.Device.ReadItems(ctx, c.deps.Catalog.ByGroup(g), c.firmwareRaw())
 	if ctx.Err() == nil {
 		done(readingErr(r),
@@ -94,13 +108,34 @@ func (c *Coordinator) pollGroup(ctx context.Context, g keba.Group) {
 			diagreport.Attr{Key: "registers_read", Value: strconv.Itoa(len(r.Raw))},
 			diagreport.Attr{Key: "registers_failed", Value: strconv.Itoa(len(r.Failed))})
 	}
+	if ctx.Err() != nil {
+		return nil //nolint:nilerr // the stop is no failure
+	}
 	unmapped := c.logReadErrors(log, r)
+	if c.linkGen.Load() != link {
+		// Read on a connection that is gone; the new one is polled at once.
+		return nil
+	}
+	if g == keba.GroupStatic {
+		if err := c.followIdentity(r); err != nil {
+			c.log.Error("coordinator.wallbox_replaced", slog.String("err", err.Error()))
+			return err
+		}
+	}
+	switch {
+	case len(r.Raw) > 0:
+		c.answering.Store(true)
+		c.makeUpStop()
+	case g == keba.GroupNow:
+		c.answering.Store(false)
+	}
 	c.updateUpstream(ctx)
 	c.apply(ctx, g, r)
 	if unmapped {
 		// After apply, so the profile holds the value.
-		go c.unmappedReport("unmapped")
+		c.reporting.Go(func() { c.unmappedReport("unmapped") })
 	}
+	return nil
 }
 
 func (c *Coordinator) firmwareRaw() uint32 {
@@ -109,6 +144,9 @@ func (c *Coordinator) firmwareRaw() uint32 {
 	}
 	return 0
 }
+
+// maxUnmapped is how many unknown codes are remembered as reported.
+const maxUnmapped = 256
 
 // logReadErrors logs a group's failures: unmapped enum codes once per
 // (item, code), everything else at warn. It reports whether an unmapped
@@ -124,8 +162,13 @@ func (c *Coordinator) logReadErrors(log *slog.Logger, r keba.Reading) (newUnmapp
 				c.unmappedSeen = map[string]struct{}{}
 			}
 			_, seen := c.unmappedSeen[err.Error()]
-			if !seen && len(c.unmappedSeen) < 256 {
-				c.unmappedSeen[err.Error()] = struct{}{}
+			if !seen {
+				if len(c.unmappedSeen) < maxUnmapped {
+					c.unmappedSeen[err.Error()] = struct{}{}
+				} else {
+					// It cannot be remembered, so it would be new at every poll.
+					seen = true
+				}
 			}
 			c.mu.Unlock()
 			if !seen {
@@ -167,7 +210,7 @@ func (c *Coordinator) publishValues(ctx context.Context, group string, values ma
 	for key, val := range values {
 		t := hass.StateTopic(c.deps.Cfg.MQTTTopic, id.serial, group, key)
 		if _, err := c.deps.StatePlane.PublishStatus(ctx, t, publisher.Observation{Value: val, At: now}); err != nil {
-			c.log.Warn("coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
+			c.log.Log(ctx, c.publishLevel(), "coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
 		}
 	}
 	if c.deps.Store != nil {
@@ -204,8 +247,12 @@ func (c *Coordinator) refresh(ctx context.Context, items ...*keba.Item) {
 		}
 	}
 	for g, its := range byGroup {
+		link := c.linkGen.Load()
 		r := c.deps.Device.ReadItems(ctx, its, c.firmwareRaw())
 		c.logReadErrors(c.log.With(slog.String("group", string(g))), r)
+		if c.linkGen.Load() != link {
+			return
+		}
 		c.apply(ctx, g, r)
 	}
 }

@@ -85,7 +85,11 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("keba2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, logger, level, capture); fatalErr(err) {
+	// A SIGTERM cancels, and so does the maintenance `restart` inside run.
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, *configPath, logger, level, capture)
+	cancel()
+	if fatalErr(err) {
 		logger.Error("keba2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -103,7 +107,10 @@ func fatalErr(err error) bool {
 // It keeps diagnostic reports: one for the start, whose steps are the
 // config, the broker and — finished by the coordinator — the wallbox's
 // connection and identity read, and those the coordinator cuts later.
-func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+//
+// The web page comes first and nothing waits for the broker: without it the
+// page shows the wallbox and names what is missing.
+func run(ctx context.Context, configPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
 	var cfgRef atomic.Pointer[config.Config]
 	var firmware atomic.Value
 	firmware.Store("")
@@ -167,7 +174,7 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 	// shutdown a SIGTERM takes, and the supervisor starts the process again.
 	// A container and Kubernetes are detected; systemd says so with
 	// KEBA_SUPERVISED=1 (script/install.sh).
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	// --- wallbox ---
@@ -283,16 +290,19 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 		store = state.New()
 	}
 
-	c := coordinator.New(coordinator.Deps{
-		Cfg:          cfg,
-		Catalog:      catalog,
-		Device:       device,
-		MQTT:         mqtt.SplitClient(breaker, mqttClient),
-		Logger:       logger,
-		Store:        store,
-		NewHARuntime: newHARuntime,
-		StatePlane:   statePlane,
-		Instance:     instance,
+	brokerUp := make(chan struct{})
+	c := coordinator.New(coordinator.Deps{ //nolint:contextcheck // the reports take the context of Run
+		Cfg:             cfg,
+		Catalog:         catalog,
+		Device:          device,
+		MQTT:            mqtt.SplitClient(breaker, mqttClient),
+		Logger:          logger,
+		Store:           store,
+		NewHARuntime:    newHARuntime,
+		StatePlane:      statePlane,
+		Instance:        instance,
+		BrokerUp:        brokerUp,
+		BrokerConnected: mqttClient.IsConnected,
 		// The broker's advertised limit, and what the document costs
 		// against it: the PUBLISH this client would send, measured by its
 		// own encoder.
@@ -309,45 +319,64 @@ func run(configPath string, logger *slog.Logger, level *slog.LevelVar, capture *
 	deviceReports.Onboarding = c.Onboarding()
 	// Registered before Start so the first connect announces too.
 	mqttLifecycle.OnConnect(c.PublishOnline)
+	g, gctx := errgroup.WithContext(ctx)
+	if cfg.WebEnable {
+		webCfg := webConfig(cfg)
+		webCfg.Logger, webCfg.Reports, webCfg.Onboarding = logger, reports, c.Onboarding()
+		webSrv := web.New(webCfg, c)
+		g.Go(func() error { return webSrv.Run(gctx) })
+	}
 	// The broker's first refusal ends the start report (the retries go
 	// on): a broker that never answers leaves a report that says why.
 	step = startup.Step(diag.StepMQTT)
-	err = startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger, func(err error) {
+	g.Go(func() error {
+		err := startMQTT(gctx, mqttLifecycle, time.Second, 30*time.Second, logger, func(err error) {
+			step.End(err)
+			startup.Finish(err)
+		})
 		step.End(err)
-		startup.Finish(err)
+		if err != nil {
+			return fmt.Errorf("keba2mqtt: mqtt start: %w", err)
+		}
+		close(brokerUp)
+		go func() { _ = instance.RunStats(gctx) }()
+		if instance.Maintenance() {
+			go func() {
+				_ = heads.Run(gctx, func(pctx context.Context, body []byte) error {
+					return instance.PublishMaintenance(pctx, body, "report")
+				})
+			}()
+		}
+		return nil
 	})
-	step.End(err)
-	if err != nil {
-		return fmt.Errorf("keba2mqtt: mqtt start: %w", err)
-	}
-	defer func() {
-		// Bounded, so a hung broker cannot block shutdown. A clean
-		// DISCONNECT suppresses the will, so say 0 ourselves first.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stopCancel()
-		c.PublishOffline(stopCtx)
-		_ = mqttLifecycle.Stop(stopCtx)
-	}()
-
-	go func() { _ = instance.RunStats(ctx) }()
-	if instance.Maintenance() {
-		go func() {
-			_ = heads.Run(ctx, func(pctx context.Context, body []byte) error {
-				return instance.PublishMaintenance(pctx, body, "report")
-			})
-		}()
-	}
-
-	if !cfg.WebEnable {
-		return c.Run(ctx)
-	}
-	webCfg := webConfig(cfg)
-	webCfg.Logger, webCfg.Reports, webCfg.Onboarding = logger, reports, c.Onboarding()
-	webSrv := web.New(webCfg, c)
-	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.Run(gctx) })
-	g.Go(func() error { return webSrv.Run(gctx) })
-	return g.Wait()
+	err = g.Wait()
+
+	// Bounded, so a hung broker cannot block shutdown. A clean DISCONNECT
+	// suppresses the will, so say 0 ourselves first — past an open breaker,
+	// which would keep back just this message.
+	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stopCancel()
+	if mqttClient.IsConnected() {
+		breaker.Reset()
+		c.PublishOffline(stopCtx)
+	}
+	_ = mqttLifecycle.Stop(stopCtx)
+	waitFor(stopCtx, deviceReports.Wait)
+	return err
+}
+
+// waitFor waits for wait to return, until ctx ends.
+func waitFor(ctx context.Context, wait func()) {
+	done := make(chan struct{})
+	go func() {
+		wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // webConfig is the web server's part of the configuration.
@@ -579,11 +608,10 @@ func reportCommand(ctx context.Context, reports *bridgeui.DeviceReports) publish
 	return func(context.Context, publisher.SetValue) { reports.Request(ctx, diag.Subject) }
 }
 
-// openReports opens the diagnostic report store in diag.Dir; a directory
-// that cannot be created is no reason not to run: the reports then stay in
-// memory.
+// openReports opens the diagnostic report store in diag.Dir. A directory that
+// cannot be used costs a warning: the reports stay in memory until it can.
 func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], firmware func() string, onReport func(diagreport.Summary)) *diagreport.Store {
-	opts := diagreport.Options{
+	reports, err := diagreport.Open(diagreport.Options{
 		Dir:         diag.Dir(os.Getenv),
 		Bridge:      diag.Bridge(),
 		Capture:     capture,
@@ -593,17 +621,9 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Environment: diag.Environment(cfg.Load, firmware),
 		OnReport:    onReport,
 		Logger:      logger,
-	}
-	reports, err := diagreport.Open(opts)
-	if err == nil {
-		return reports
-	}
-	logger.Warn("diagreport.open", slog.String("err", err.Error()),
-		slog.String("note", "diagnostic reports are kept in memory only"))
-	opts.Dir = ""
-	reports, err = diagreport.Open(opts)
+	})
 	if err != nil {
-		// Open fails only on its directory; without one it cannot.
+		// Open logs what is wrong with the directory and goes on without it.
 		panic("diagreport: " + err.Error())
 	}
 	return reports

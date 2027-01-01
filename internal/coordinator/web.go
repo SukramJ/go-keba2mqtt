@@ -32,7 +32,7 @@ func (c *Coordinator) Health() state.Health {
 		serial, firmware, model = c.deps.Store.Static()
 		groups = c.deps.Store.GroupHealth(now)
 	}
-	connected := c.deps.Device.IsConnected()
+	connected := c.wallboxUp()
 	status := "ok"
 	switch {
 	case serial == "":
@@ -45,6 +45,7 @@ func (c *Coordinator) Health() state.Health {
 		Version:         version.Version,
 		ModbusConnected: connected,
 		ModbusAddr:      fmt.Sprintf("%s:%d", cfg.ModbusIP, cfg.ModbusPort),
+		MQTTConnected:   c.deps.BrokerConnected == nil || c.deps.BrokerConnected(),
 		MQTTServer:      fmt.Sprintf("%s:%d", cfg.MQTTServer, cfg.MQTTPort),
 		MQTTTopic:       cfg.MQTTTopic,
 		HASSEnabled:     cfg.HASSEnable,

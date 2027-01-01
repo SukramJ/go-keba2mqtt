@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type diagFixture struct {
 	store   *diagreport.Store
 	startup *diagreport.Recorder
 	log     *slog.Logger
+	// stop ends Run and waits for it.
+	stop func()
 }
 
 // startDiag runs the coordinator against the simulated P40 with the
@@ -121,11 +124,12 @@ REFRESH_NOW: 1
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		<-done
 	})
-	return &diagFixture{c: c, broker: broker, bank: bank, cfg: cfg, store: store, startup: startup, log: log}
+	t.Cleanup(stop)
+	return &diagFixture{stop: stop, c: c, broker: broker, bank: bank, cfg: cfg, store: store, startup: startup, log: log}
 }
 
 // waitReport waits for a report of kind with code and returns it.
@@ -286,6 +290,12 @@ func TestOnboardingProfileAndRecording(t *testing.T) {
 	if err != nil || !p.Known || !strings.Contains(model, "KC-P40") {
 		t.Fatalf("profile: %q %+v %v", model, p.Known, err)
 	}
+	// After the first polls, which the recording would count as changes.
+	eventually(t, "the first polls", func() bool {
+		_, now := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, string(keba.GroupNow), keba.KeyPower))
+		_, source := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, "config", "phase_switch_source"))
+		return now && source
+	})
 	id, err := f.store.StartRecording(context.Background(), diagreport.Begin{Subject: testSerial}, time.Minute,
 		func(ctx context.Context, rec *diagreport.Recorder) ([]diagreport.Attr, time.Duration, func(), error) {
 			return ob.Watch(ctx, testSerial, rec)

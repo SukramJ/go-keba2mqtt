@@ -58,6 +58,9 @@ type diagState struct {
 	attempts *diag.Attempts
 
 	startupDone atomic.Bool
+	// runCtx is Run's context once it runs: what a report asks the wallbox
+	// ends with the bridge.
+	runCtx atomic.Pointer[context.Context]
 	// recordings counts the running learn recordings: while one runs, the
 	// config group is polled as often as the now group.
 	recordings atomic.Int32
@@ -94,11 +97,19 @@ func (c *Coordinator) initDiag(d *Deps) {
 		c.identify(rec)
 		c.diag.traffic.Attach(rec, since)
 		if errors.Is(err, modbus.ErrUnitMismatch) {
-			if f, ok := c.unitProbe(context.Background()); ok {
+			if f, ok := c.unitProbe(c.diag.context()); ok {
 				rec.Finding(f)
 			}
 		}
 	}
+}
+
+// context is the context of the running bridge.
+func (s *diagState) context() context.Context {
+	if p := s.runCtx.Load(); p != nil {
+		return *p
+	}
+	return context.Background()
 }
 
 // model names the wallbox's product type for the reports.
@@ -313,17 +324,21 @@ func (c *Coordinator) reportCommand(ctx context.Context, j *writeJob, err error,
 	}
 	st := rec.Step(diag.StepCommand, attrs...)
 	st.End(err)
-	go func() {
-		time.Sleep(commandFollow)
-		if s, ok := c.readback(context.WithoutCancel(ctx), j.item); ok {
-			rec.Section(s)
+	c.reporting.Go(func() {
+		// The bridge that stops keeps the report, without the look back.
+		select {
+		case <-ctx.Done():
+		case <-time.After(commandFollow):
+			if s, ok := c.readback(ctx, j.item); ok {
+				rec.Section(s)
+			}
 		}
 		c.diag.traffic.Attach(rec, start)
 		rec.Finish(err)
 		c.diag.mu.Lock()
 		delete(c.diag.commandOpen, j.target)
 		c.diag.mu.Unlock()
-	}()
+	})
 }
 
 // readback reads the command's target back through the paced device: its

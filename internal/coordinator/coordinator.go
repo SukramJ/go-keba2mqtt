@@ -90,6 +90,12 @@ type Deps struct {
 	// Instance publishes `<name>/info` and serves the maintenance
 	// commands. Optional.
 	Instance *publisher.Instance
+	// BrokerUp is closed once the first connection to the broker stands; the
+	// subscriptions wait for it, nothing else does. nil means it stands.
+	BrokerUp <-chan struct{}
+	// BrokerConnected reports the broker connection for the web UI; nil
+	// shows it as up.
+	BrokerConnected func() bool
 	// BrokerMaxPacketSize reports the broker's advertised Maximum Packet
 	// Size, so the discovery document's size is checked before it is
 	// published. Optional.
@@ -196,19 +202,48 @@ type Coordinator struct {
 	// unmappedSeen logs an unmapped enum code once, not every poll.
 	unmappedSeen map[string]struct{}
 
+	// stopOwed is set while the last commanded current is a stop that could
+	// not be written; see makeUpStop.
+	stopOwed bool
+	// early is a stop that arrived before the identity was known.
+	early *earlyStop
+
 	writes        *writeQueue
 	writeWorkerUp atomic.Bool
 
-	haRuntime     atomic.Pointer[publisher.Runtime]
-	commands      *publisher.CommandRouter
-	hassStatus    string
-	bundle        *discovery.Bundle
-	bundleTopic   string
+	haRuntime  atomic.Pointer[publisher.Runtime]
+	commands   *publisher.CommandRouter
+	hassStatus string
+	// bundle and bundleTopic belong to the discovery loop.
+	bundle      *discovery.Bundle
+	bundleTopic string
+	// discoveryGen counts the broker connections and the documents built;
+	// discoverySent is the generation the document last went out for.
 	discoveryGen  atomic.Uint64
-	discoverySent atomic.Bool
+	discoverySent atomic.Uint64
+	// birthSeen asks the discovery loop to send the document again.
+	birthSeen atomic.Bool
+	discWake  chan struct{}
 
-	// upstreamUp is the wallbox's reachability as last observed.
-	upstreamUp atomic.Bool
+	// answering is set while the wallbox answers: since a register was
+	// read on this connection, until a whole poll of the `now` group
+	// brings nothing. An open socket alone says little: a wallbox that hangs
+	// or boots accepts connections too.
+	answering atomic.Bool
+	// confirmed is set once the wallbox on this connection has named the
+	// serial number the topics are keyed on. Nothing is written before.
+	confirmed atomic.Bool
+	// linkMu is held for reading from the look at confirmed until the write is
+	// answered. No new connection is made meanwhile: a write that waits for its
+	// turn would otherwise go to whatever wallbox answers there.
+	linkMu sync.RWMutex
+	// linkGen counts the connections, so that what was read on an earlier
+	// one is not taken for the wallbox's state on this one.
+	linkGen atomic.Uint64
+	// repoll makes every group due at once.
+	repoll chan struct{}
+	// reporting counts the reports being finished in the background.
+	reporting sync.WaitGroup
 
 	// diag is the coordinator's part of the diagnostic reports (diag.go).
 	diag diagState
@@ -253,8 +288,11 @@ func New(d Deps) *Coordinator {
 		written:    map[string]uint16{},
 		unsettled:  map[string]uint64{},
 		writes:     newWriteQueue(32),
+		discWake:   make(chan struct{}, 1),
+		repoll:     make(chan struct{}, 1),
 		hassStatus: rt.BirthTopic(),
 	}
+	c.discoveryGen.Store(1)
 	c.initDiag(&d)
 	c.haRuntime.Store(rt)
 	// The router subscribes and dispatches, never publishes, so it goes
@@ -266,22 +304,26 @@ func New(d Deps) *Coordinator {
 		// A retained command is the broker replaying a past one on
 		// (re)subscribe, not a live request.
 		DeliverRetained: false,
-		Logger:          d.Logger,
+		// The handlers only queue, so there is nothing to wait for long.
+		StopDrain: time.Second,
+		Logger:    d.Logger,
 	})
 	return c
 }
 
 // Run executes the daemon loop until ctx is cancelled:
 //
-//  1. connect the wallbox (retried with backoff — at boot an unreachable
+//  1. subscribe the Home Assistant birth topic and the command plane, beside
+//     everything else, so that neither waits for the other;
+//  2. connect the wallbox (retried with backoff — at boot an unreachable
 //     wallbox and one still booting look the same);
-//  2. subscribe the Home Assistant birth topic and the command plane;
-//  3. wait HASS_BIRTH_GRACETIME so a Home Assistant starting alongside
-//     sees the discovery document;
-//  4. read the static group for the serial every topic is keyed on;
-//  5. publish the discovery document;
-//  6. run the poll scheduler, the write worker, the watchdog, the
-//     discovery republisher and the failsafe keepalive.
+//  3. read the static group for the serial every topic is keyed on;
+//  4. run the poll scheduler, the write worker, the watchdog, the failsafe
+//     keepalive and the discovery loop, which first waits
+//     HASS_BIRTH_GRACETIME so that a Home Assistant starting alongside sees
+//     the document.
+//
+// It returns [ErrWallboxReplaced] when another wallbox answers.
 func (c *Coordinator) Run(ctx context.Context) error {
 	cfg := c.deps.Cfg
 	c.log.Info("coordinator.starting",
@@ -290,6 +332,63 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		slog.Bool("hass", cfg.HASSEnable),
 		slog.Bool("evcc", cfg.EVCCEnable))
 
+	if err := c.routeCommands(); err != nil {
+		return err
+	}
+	defer func() { _ = c.deps.Device.Close() }()
+	g, runCtx := errgroup.WithContext(ctx)
+	c.diag.runCtx.Store(&runCtx)
+	if cfg.HASSEnable {
+		g.Go(func() error {
+			c.waitForBroker(runCtx)
+			_ = c.retryWithBackoff(runCtx, "coordinator.subscribe_retry", func(ctx context.Context) error {
+				_, err := c.deps.MQTT.Subscribe(ctx, c.hassStatus, mqtt.QoS1, c.onBirth)
+				return err
+			}, slog.String("filter", c.hassStatus))
+			return nil
+		})
+	}
+	g.Go(func() error {
+		c.waitForBroker(runCtx)
+		_ = c.retryWithBackoff(runCtx, "coordinator.subscribe_retry", c.commands.Start,
+			slog.String("filter", hass.CommandFilter(cfg.MQTTTopic)))
+		return nil
+	})
+	g.Go(func() error { return c.serve(runCtx, g) })
+	err := g.Wait()
+
+	// Stop the command plane before `connected` goes to 0: a command
+	// accepted after this daemon announced itself gone would be executed
+	// by nobody.
+	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer stopCancel()
+	if serr := c.commands.Stop(stopCtx); serr != nil {
+		c.log.Warn("coordinator.command_stop_failed", slog.String("err", serr.Error()))
+	}
+	c.waitReports(stopCtx)
+
+	if err != nil && ctx.Err() == nil {
+		return err
+	}
+	c.log.Info("coordinator.stopped")
+	return nil
+}
+
+// waitForBroker waits for the first connection, so that the subscriptions
+// follow it at once instead of after a grown pause.
+func (c *Coordinator) waitForBroker(ctx context.Context) {
+	if c.deps.BrokerUp == nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-c.deps.BrokerUp:
+	}
+}
+
+// serve brings the wallbox up and then starts the loops in g.
+func (c *Coordinator) serve(ctx context.Context, g *errgroup.Group) error {
+	cfg := c.deps.Cfg
 	// The first connect and identity read are the start report's last
 	// steps; it ends with the first failure of either, or once the
 	// identity is known.
@@ -303,15 +402,6 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	if err := c.retryWithBackoff(ctx, "coordinator.modbus_connect_retry", connect); err != nil {
 		c.finishStartup(err)
 		return err
-	}
-	defer func() { _ = c.deps.Device.Close() }()
-	c.updateUpstream(ctx)
-
-	if err := c.installInbound(ctx); err != nil {
-		return err
-	}
-	if cfg.HASSEnable {
-		c.waitForHASSBirth(ctx)
 	}
 	if err := c.waitForStatic(ctx); err != nil {
 		c.finishStartup(err)
@@ -328,53 +418,61 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	if err := c.checkCommandDisjoint(); err != nil {
 		return err
 	}
+	c.confirmed.Store(true)
+	c.answering.Store(true)
 	c.updateUpstream(ctx)
+	c.clearSwitchedOff(ctx)
 
+	g.Go(func() error { return c.pollLoop(ctx) })
+	g.Go(func() error { return c.writeWorker(ctx) })
+	g.Go(func() error { return c.modbusWatchdog(ctx) })
 	if cfg.HASSEnable {
-		c.buildBundle()
-		c.publishDiscovery(ctx)
-	}
-
-	g, runCtx := errgroup.WithContext(ctx)
-	g.Go(func() error { return c.pollLoop(runCtx) })
-	g.Go(func() error { return c.writeWorker(runCtx) })
-	g.Go(func() error { return c.modbusWatchdog(runCtx) })
-	if cfg.HASSEnable {
-		g.Go(func() error { return c.discoveryRepublisher(runCtx) })
+		g.Go(func() error { return c.discoveryLoop(ctx) })
 	}
 	if cfg.FailsafeKeepalive > 0 {
-		g.Go(func() error { return c.keepalive(runCtx) })
+		g.Go(func() error { return c.keepalive(ctx) })
 	}
-	err := g.Wait()
-
-	// Stop the command plane before `connected` goes to 0: a command
-	// accepted after this daemon announced itself gone would be executed
-	// by nobody.
-	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	if serr := c.commands.Stop(stopCtx); serr != nil {
-		c.log.Warn("coordinator.command_stop_failed", slog.String("err", serr.Error()))
-	}
-	stopCancel()
-
-	if err != nil && ctx.Err() == nil {
-		return err
-	}
-	c.log.Info("coordinator.stopped")
+	c.replayEarlyStop(ctx)
 	return nil
 }
 
-// installInbound subscribes the Home Assistant birth topic and routes
-// `<name>/set/+/+/+` (device items and the evcc profile) plus the
-// maintenance commands through the library's command router.
-func (c *Coordinator) installInbound(ctx context.Context) error {
-	if c.deps.Cfg.HASSEnable {
-		if err := c.retryWithBackoff(ctx, "coordinator.subscribe_retry", func(ctx context.Context) error {
-			_, err := c.deps.MQTT.Subscribe(ctx, c.hassStatus, mqtt.QoS1, c.onBirth)
-			return err
-		}, slog.String("filter", c.hassStatus)); err != nil {
-			return fmt.Errorf("coordinator: subscribe %s: %w", c.hassStatus, err)
+// clearSwitchedOff clears the retained topics of options that are off: the
+// number of the RFID card last used is personal data, and evcc would go on
+// reading the profile's last status as live.
+func (c *Coordinator) clearSwitchedOff(ctx context.Context) {
+	cfg, serial := c.deps.Cfg, c.ident.Load().serial
+	var topics []string
+	if !cfg.RFIDEnable {
+		topics = append(topics, hass.StateTopic(cfg.MQTTTopic, serial, string(keba.GroupNow), keba.KeyRFID))
+	}
+	if !cfg.EVCCEnable {
+		for _, k := range evcc.StatusKeys() {
+			topics = append(topics, hass.StateTopic(cfg.MQTTTopic, serial, evcc.Group, k))
 		}
 	}
+	// What does not get through is made up by the next Republish.
+	if err := c.deps.StatePlane.Evict(ctx, topics...); err != nil {
+		c.log.Warn("coordinator.evict_failed", slog.String("err", err.Error()))
+	}
+}
+
+// waitReports waits for the reports being finished, until ctx ends.
+func (c *Coordinator) waitReports(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		c.reporting.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// routeCommands routes `<name>/set/+/+/+` (device items and the evcc
+// profile) plus the maintenance commands through the library's command
+// router.
+func (c *Coordinator) routeCommands() error {
 	filter := hass.CommandFilter(c.deps.Cfg.MQTTTopic)
 	if err := c.commands.HandleSet(filter, c.onSet); err != nil {
 		return fmt.Errorf("coordinator: route %s: %w", filter, err)
@@ -383,10 +481,6 @@ func (c *Coordinator) installInbound(ctx context.Context) error {
 		if err := c.deps.Instance.Register(c.commands); err != nil {
 			return fmt.Errorf("coordinator: route maintenance: %w", err)
 		}
-	}
-	if err := c.retryWithBackoff(ctx, "coordinator.subscribe_retry", c.commands.Start,
-		slog.String("filter", filter)); err != nil {
-		return fmt.Errorf("coordinator: subscribe %s: %w", filter, err)
 	}
 	return nil
 }
@@ -444,22 +538,21 @@ func (c *Coordinator) retryWithBackoff(ctx context.Context, event string, fn fun
 	}
 }
 
-func (c *Coordinator) waitForHASSBirth(ctx context.Context) {
-	c.log.Info("coordinator.hass_birth_wait", slog.Duration("for", c.deps.Cfg.HASSBirthGracetimeDuration()))
-	select {
-	case <-ctx.Done():
-	case <-time.After(c.deps.Cfg.HASSBirthGracetimeDuration()):
-	}
-}
-
 // staticRetry is the wait between failed static reads. A var so tests
 // can shorten it.
 var staticRetry = 10 * time.Second
 
-// waitForStatic blocks until the static group yields a serial number.
+// identityTries is how many static reads may miss the firmware or the
+// product code before the bridge goes on without them. The firmware decides
+// the energy scale, so one lost answer must not settle it; a wallbox that
+// never answers for the register is served all the same.
+const identityTries = 3
+
+// waitForStatic blocks until the static group yields a serial number. A
+// connection lost meanwhile is made again: the watchdog runs only later.
 func (c *Coordinator) waitForStatic(ctx context.Context) error {
-	for {
-		err := c.startupStep(diag.StepStatic, func() error { return c.initFromStatic(ctx) })
+	for try := 1; ; try++ {
+		err := c.startupStep(diag.StepStatic, func() error { return c.initFromStatic(ctx, try >= identityTries) })
 		if err == nil {
 			return nil
 		}
@@ -476,11 +569,17 @@ func (c *Coordinator) waitForStatic(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(staticRetry):
 		}
+		if !c.deps.Device.IsConnected() {
+			if err := c.deps.Device.Connect(ctx); err != nil && ctx.Err() == nil {
+				c.log.Warn("coordinator.modbus_reconnect_failed", slog.String("err", err.Error()))
+			}
+		}
 	}
 }
 
-// initFromStatic does one static read and records the identity.
-func (c *Coordinator) initFromStatic(ctx context.Context) error {
+// initFromStatic does one static read and records the identity. Unless
+// partial is set, one without firmware or product code is an error.
+func (c *Coordinator) initFromStatic(ctx context.Context, partial bool) error {
 	r := c.deps.Device.ReadItems(ctx, c.deps.Catalog.ByGroup(keba.GroupStatic), 0)
 	serialRaw, ok := r.Raw[keba.RegSerialNumber.Address]
 	if !ok || serialRaw == 0 {
@@ -489,16 +588,39 @@ func (c *Coordinator) initFromStatic(ctx context.Context) error {
 		}
 		return errors.New("coordinator: static read returned no serial number")
 	}
-	id := &identity{
-		serial:      fmt.Sprint(serialRaw),
-		firmwareRaw: r.Raw[keba.RegFirmware.Address],
-		productCode: r.Raw[keba.RegProduct.Address],
+	id := (&identity{serial: fmt.Sprint(serialRaw)}).updated(r)
+	if id.firmwareRaw == 0 || id.productCode == 0 {
+		if !partial {
+			return errors.Join(errors.New("coordinator: static read returned no firmware or product code"), r.Err())
+		}
+		c.log.Warn("coordinator.identity_incomplete", slog.Uint64("firmware", uint64(id.firmwareRaw)),
+			slog.Uint64("product_code", uint64(id.productCode)))
 	}
-	id.firmware, _ = r.Values[keba.KeyFirmware].(string)
-	id.model, _ = r.Values[keba.KeyModel].(string)
+	c.setIdentity(id)
+	c.apply(ctx, keba.GroupStatic, r)
+	return nil
+}
+
+// updated is the identity with what a static reading says about it; a
+// register the reading lacks keeps its value. The serial is not touched.
+func (id *identity) updated(r keba.Reading) *identity {
+	n := *id
+	if v := r.Raw[keba.RegFirmware.Address]; v != 0 {
+		n.firmwareRaw = v
+		n.firmware, _ = r.Values[keba.KeyFirmware].(string)
+	}
+	if v := r.Raw[keba.RegProduct.Address]; v != 0 {
+		n.productCode = v
+		n.model, _ = r.Values[keba.KeyModel].(string)
+	}
 	if hw, ok := r.Raw[keba.RegHWRevision.Address]; ok {
-		id.hwRevision = fmt.Sprint(hw)
+		n.hwRevision = fmt.Sprint(hw)
 	}
+	return &n
+}
+
+// setIdentity records what the wallbox said it is.
+func (c *Coordinator) setIdentity(id *identity) {
 	c.ident.Store(id)
 	if c.deps.Firmware != nil {
 		c.deps.Firmware(id.firmware)
@@ -515,7 +637,53 @@ func (c *Coordinator) initFromStatic(ctx context.Context) error {
 			slog.String("firmware", id.firmware),
 			slog.String("note", "firmware below 1.2.1 reports energy in Wh; corrected"))
 	}
-	c.apply(ctx, keba.GroupStatic, r)
+}
+
+// ErrWallboxReplaced ends Run: another wallbox answers at the address. Every
+// topic and the Home Assistant device are keyed on the serial number, so the
+// bridge starts anew (the service manager does that) instead of publishing
+// and commanding one wallbox under the name of another.
+var ErrWallboxReplaced = errors.New("coordinator: another wallbox answers at MODBUS_IP")
+
+func (c *Coordinator) checkSerial(raw uint32) error {
+	if id := c.ident.Load(); fmt.Sprint(raw) != id.serial {
+		return fmt.Errorf("%w: serial number %d, was %s", ErrWallboxReplaced, raw, id.serial)
+	}
+	return nil
+}
+
+// confirmWallbox reads the serial number once per connection: a cable or an
+// address may lead to another wallbox now.
+func (c *Coordinator) confirmWallbox(ctx context.Context) error {
+	if c.confirmed.Load() {
+		return nil
+	}
+	gen := c.linkGen.Load()
+	raw, err := c.deps.Device.ReadRegister(ctx, keba.RegSerialNumber)
+	if err != nil {
+		return err
+	}
+	if err := c.checkSerial(raw); err != nil {
+		return err
+	}
+	c.confirmed.Store(c.linkGen.Load() == gen)
+	return nil
+}
+
+// followIdentity compares a static reading with the identity: a firmware
+// update changes the energy scale and the discovery document.
+func (c *Coordinator) followIdentity(r keba.Reading) error {
+	if raw, ok := r.Raw[keba.RegSerialNumber.Address]; ok && raw != 0 {
+		if err := c.checkSerial(raw); err != nil {
+			return err
+		}
+	}
+	old := c.ident.Load()
+	if id := old.updated(r); *id != *old {
+		c.setIdentity(id)
+		c.discoveryGen.Add(1)
+		c.wakeDiscovery()
+	}
 	return nil
 }
 
@@ -538,18 +706,17 @@ func (c *Coordinator) deviceInfo() hass.DeviceInfo {
 
 // buildBundle renders the device document once the serial is known. A
 // document that does not render or contain is withheld whole and logged;
-// the failure is deterministic, so the republisher does not retry it.
+// the failure is deterministic, so the discovery loop does not retry it.
 func (c *Coordinator) buildBundle() {
+	c.bundle = nil
 	b, err := hass.RenderBundle(c.deps.Cfg.MQTTTopic, c.deps.Cfg.Language, c.deviceInfo(), c.deps.Catalog, hass.Origin(version.Version))
 	if err != nil {
 		c.log.Error("coordinator.discovery_bundle_render", slog.String("err", err.Error()))
-		c.discoverySent.Store(true)
 		return
 	}
 	contained := discovery.Contain(b, discovery.ContainOptions{})
 	if err := contained.Err(); err != nil {
 		c.log.Error("coordinator.discovery_bundle_invalid", slog.String("err", err.Error()))
-		c.discoverySent.Store(true)
 		return
 	}
 	for _, key := range slices.Sorted(maps.Keys(contained.Withheld)) {
@@ -562,24 +729,23 @@ func (c *Coordinator) buildBundle() {
 		slog.Int("components", len(b.Components)))
 }
 
-// publishDiscovery writes the retained device document. A birth that
-// arrives mid-publish leaves discoverySent false so the republisher
-// sends it again.
+// publishDiscovery writes the retained device document. A reconnect during
+// the publish leaves it unsent, so the loop sends it again.
 func (c *Coordinator) publishDiscovery(ctx context.Context) {
 	if c.bundle == nil {
 		return
 	}
 	gen := c.discoveryGen.Load()
 	if !c.bundleFitsBroker() {
+		c.discoverySent.Store(gen)
 		return
 	}
 	written, err := c.ha().PublishBundle(ctx, c.bundle)
 	if err != nil {
 		c.log.Warn("coordinator.discovery_publish", slog.String("topic", c.bundleTopic), slog.String("err", err.Error()))
-		c.discoverySent.Store(false)
 		return
 	}
-	c.discoverySent.Store(c.discoveryGen.Load() == gen)
+	c.discoverySent.Store(gen)
 	c.log.Info("coordinator.discovery_sent",
 		slog.Int("entities", len(c.bundle.Components)),
 		slog.Bool("written", written))
@@ -599,7 +765,6 @@ func (c *Coordinator) bundleFitsBroker() bool {
 	payload, err := json.Marshal(c.bundle)
 	if err != nil {
 		c.log.Error("coordinator.discovery_bundle_marshal", slog.String("err", err.Error()))
-		c.discoverySent.Store(true)
 		return false
 	}
 	size, err := c.bundlePacketSize(payload)
@@ -608,7 +773,6 @@ func (c *Coordinator) bundleFitsBroker() bool {
 		// the PUBLISH would fail the same way.
 		c.log.Error("coordinator.discovery_bundle_unmeasurable",
 			slog.String("topic", c.bundleTopic), slog.String("err", err.Error()))
-		c.discoverySent.Store(true)
 		return false
 	}
 	if size <= uint64(maxPacket) {
@@ -618,7 +782,6 @@ func (c *Coordinator) bundleFitsBroker() bool {
 		slog.String("topic", c.bundleTopic),
 		slog.Uint64("bytes", size),
 		slog.Uint64("broker_maximum", uint64(maxPacket)))
-	c.discoverySent.Store(true)
 	return false
 }
 
@@ -658,32 +821,64 @@ func (c *Coordinator) bundlePacketSize(payload []byte) (uint64, error) {
 	return uint64(n), nil //nolint:gosec // a size is never negative
 }
 
-// onBirth handles Home Assistant's birth message: re-send the document,
-// in case the broker no longer holds the retained copy. One without
-// persistence loses it when it restarts.
+// onBirth handles Home Assistant's birth message: re-send the document, in
+// case the broker no longer holds the retained copy, because somebody
+// cleared it. (A broker that restarted without its store drops the link,
+// and the reconnect sends the document.)
 func (c *Coordinator) onBirth(msg *mqtt.Message) {
 	if msg.Topic != c.hassStatus || string(msg.Payload) != publisher.BirthPayload {
 		return
 	}
 	c.log.Info("coordinator.hass_birth_seen")
-	c.discoveryGen.Add(1)
-	c.discoverySent.Store(false)
+	c.birthSeen.Store(true)
+	c.wakeDiscovery()
 }
 
-// discoveryRepublisher re-sends the document whenever discoverySent was
-// cleared (a birth, a reconnect, a failed publish).
-func (c *Coordinator) discoveryRepublisher(ctx context.Context) error {
-	const tick = 5 * time.Second
+// discoveryTick is how often an unsent document is tried again.
+const discoveryTick = 5 * time.Second
+
+// discoveryLoop waits HASS_BIRTH_GRACETIME, so that a Home Assistant
+// starting alongside sees the document, and then keeps the document on the
+// broker: again after a birth, a reconnect, a failed publish, and when the
+// wallbox's identity has changed.
+func (c *Coordinator) discoveryLoop(ctx context.Context) error {
+	grace := c.deps.Cfg.HASSBirthGracetimeDuration()
+	c.log.Info("coordinator.hass_birth_wait", slog.Duration("for", grace))
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(grace):
+	}
+	var built *identity
 	for {
+		if id := c.ident.Load(); id != built {
+			built = id
+			c.buildBundle()
+		}
+		if c.birthSeen.Swap(false) {
+			// Republish sends what PublishBundle would leave out as
+			// unchanged on this connection.
+			if n, err := c.ha().Republish(ctx); err != nil {
+				c.log.Warn("coordinator.discovery_republish", slog.Int("sent", n), slog.String("err", err.Error()))
+			}
+		}
+		if c.discoverySent.Load() != c.discoveryGen.Load() {
+			c.publishDiscovery(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(tick):
+		case <-c.discWake:
+		case <-time.After(discoveryTick):
 		}
-		if c.discoverySent.Load() {
-			continue
-		}
-		c.publishDiscovery(ctx)
+	}
+}
+
+// wakeDiscovery signals the discovery loop; it never blocks.
+func (c *Coordinator) wakeDiscovery() {
+	select {
+	case c.discWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -706,9 +901,8 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 		}
 	}
 	c.discoveryGen.Add(1)
-	c.discoverySent.Store(false)
-	up := c.deps.Device.IsConnected()
-	c.upstreamUp.Store(up)
+	c.wakeDiscovery()
+	up := c.wallboxUp()
 	var err error
 	if up {
 		_, err = c.ha().SetConnected(ctx, discovery.ConnectedOperational)
@@ -720,12 +914,12 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 	}
 	if c.deps.Instance != nil {
 		if err := c.deps.Instance.AnnounceInfo(ctx); err != nil {
-			c.log.Warn("coordinator.info_failed", slog.String("err", err.Error()))
+			c.log.Log(ctx, c.publishLevel(), "coordinator.info_failed", slog.String("err", err.Error()))
 		}
 	}
 	c.publishDeviceOnline(ctx, up)
 	if _, err := c.deps.StatePlane.Republish(ctx); err != nil {
-		c.log.Warn("coordinator.state_republish_failed", slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.state_republish_failed", slog.String("err", err.Error()))
 	}
 }
 
@@ -737,17 +931,21 @@ func (c *Coordinator) PublishOffline(ctx context.Context) {
 	}
 }
 
+// wallboxUp reports whether the wallbox answers and may be commanded.
+func (c *Coordinator) wallboxUp() bool {
+	return c.ident.Load() != nil && c.answering.Load() && c.deps.Device.IsConnected()
+}
+
 // updateUpstream reports the wallbox's reachability on `<name>/connected`
 // (2/1) and on its `online` item. Both are no-ops when nothing changed.
 func (c *Coordinator) updateUpstream(ctx context.Context) {
-	up := c.deps.Device.IsConnected()
-	c.upstreamUp.Store(up)
+	up := c.wallboxUp()
 	level := discovery.ConnectedBroker
 	if up {
 		level = discovery.ConnectedOperational
 	}
 	if _, err := c.ha().SetConnected(ctx, level); err != nil {
-		c.log.Warn("coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
 	}
 	c.publishDeviceOnline(ctx, up)
 }
@@ -759,7 +957,7 @@ func (c *Coordinator) publishDeviceOnline(ctx context.Context, up bool) {
 	}
 	t := hass.OnlineTopic(c.deps.Cfg.MQTTTopic, id.serial)
 	if _, err := c.deps.StatePlane.PublishStatus(ctx, t, publisher.Observation{Value: up, At: c.deps.Now()}); err != nil {
-		c.log.Warn("coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
 	}
 }
 
@@ -767,27 +965,77 @@ func (c *Coordinator) publishDeviceOnline(ctx context.Context, up bool) {
 var watchdogTick = 5 * time.Second
 
 // modbusWatchdog reconnects the wallbox when the transport reports a
-// closed socket (it poisons the connection on any I/O error).
+// closed socket (it poisons the connection on any I/O error). It returns
+// only when ctx ends, or when another wallbox answers.
 func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
+	failed := false
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(watchdogTick):
 		}
-		if c.deps.Device.IsConnected() {
+		if !c.deps.Device.IsConnected() {
+			c.answering.Store(false)
+			c.linkMu.Lock()
+			c.confirmed.Store(false)
+			c.linkMu.Unlock()
+			c.updateUpstream(ctx)
+			done := c.diag.attempts.Attempt(diag.Attempt{Step: diag.StepConnect, Quiet: true})
+			err := c.deps.Device.Connect(ctx)
+			if ctx.Err() != nil {
+				return nil //nolint:nilerr // the stop is no failure
+			}
+			done(err)
+			if err != nil {
+				// One line for an outage, not two every few seconds.
+				level := slog.LevelWarn
+				if failed {
+					level = slog.LevelDebug
+				}
+				failed = true
+				c.log.Log(ctx, level, "coordinator.modbus_reconnect_failed", slog.String("err", err.Error()))
+				continue
+			}
+			failed = false
+			c.log.Info("coordinator.modbus_reconnected")
+			c.forgetReported()
+		}
+		if c.confirmed.Load() {
 			continue
 		}
-		c.updateUpstream(ctx)
-		c.log.Warn("coordinator.modbus_reconnect")
-		done := c.diag.attempts.Attempt(diag.Attempt{Step: diag.StepConnect, Quiet: true})
-		err := c.deps.Device.Connect(ctx)
-		if ctx.Err() == nil {
-			done(err)
+		switch err := c.confirmWallbox(ctx); {
+		case errors.Is(err, ErrWallboxReplaced):
+			c.log.Error("coordinator.wallbox_replaced", slog.String("err", err.Error()))
+			return err
+		case err != nil:
+			c.log.Debug("coordinator.wallbox_silent", slog.String("err", err.Error()))
+		default:
+			select {
+			case c.repoll <- struct{}{}:
+			default:
+			}
 		}
-		if err != nil {
-			c.log.Warn("coordinator.modbus_reconnect_failed", slog.String("err", err.Error()))
-		}
-		c.updateUpstream(ctx)
 	}
+}
+
+// forgetReported drops what the wallbox reported and took on the connection
+// before: one that restarted may hold other values, and a command must not be
+// left out as unchanged because of them.
+func (c *Coordinator) forgetReported() {
+	c.linkGen.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.raw)
+	clear(c.written)
+}
+
+// publishLevel is the level a refused publish is logged at. While the broker
+// is away every one is refused; the connection's own log says so once, and a
+// reconnect sends them all.
+func (c *Coordinator) publishLevel() slog.Level {
+	if c.deps.BrokerConnected != nil && !c.deps.BrokerConnected() {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }

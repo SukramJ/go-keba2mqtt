@@ -199,7 +199,7 @@ func (r Reading) Err() error { return errors.Join(r.Errs...) }
 // ReadItems reads every readable item in items, each register once, and
 // decodes it. firmware selects the energy scale (0 = not yet known).
 // A failing register does not stop the others; it is recorded in Errs.
-// Cancellation stops the read and is reported once.
+// A lost connection ends the read. Cancellation stops the read and is reported once.
 func (d *Device) ReadItems(ctx context.Context, items []*Item, firmware uint32) Reading {
 	out := Reading{Values: map[string]any{}, Raw: map[uint16]uint32{}, Failed: map[uint16]error{}}
 	failed := map[uint16]bool{}
@@ -222,6 +222,10 @@ func (d *Device) ReadItems(ctx context.Context, items []*Item, firmware uint32) 
 				failed[addr] = true
 				out.Failed[addr] = err
 				out.Errs = append(out.Errs, err)
+				if !d.tr.IsConnected() {
+					// Every further register would fail for the same reason.
+					return out
+				}
 				continue
 			}
 			raw = v
