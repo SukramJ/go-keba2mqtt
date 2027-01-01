@@ -22,6 +22,9 @@
 - While the wallbox is away the log holds one warning, not two every 5 seconds.
 
 ### Fixed
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
 - **The energy scale follows the wallbox's firmware.** One lost answer at the
   start, or a firmware update while the bridge ran, could leave `total_energy`
   and `session_energy` off by a factor of 10 until a restart.

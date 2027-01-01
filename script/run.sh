@@ -28,25 +28,30 @@ export KEBA_MODBUS_IP KEBA_MODBUS_PORT KEBA_MODBUS_UNIT_ID KEBA_MODBUS_TIMEOUT
 # --- MQTT ---
 # Zero-config: with mqtt_server empty, use the broker the Supervisor knows
 # (the HA MQTT integration / core-mosquitto) via the mqtt service. An
-# explicit mqtt_server always wins; with nothing set and no service
-# offered, fall back to core-mosquitto:1883.
+# explicit mqtt_server always wins.
+# Until the service is offered the add-on waits.
 if bashio::config.has_value 'mqtt_server'; then
   KEBA_MQTT_SERVER="$(bashio::config 'mqtt_server')"
   KEBA_MQTT_PORT="$(bashio::config 'mqtt_port')"
   KEBA_MQTT_LOGIN="$(bashio::config 'mqtt_login')"
   KEBA_MQTT_PASSWORD="$(bashio::config 'mqtt_password')"
   export KEBA_MQTT_SERVER KEBA_MQTT_PORT KEBA_MQTT_LOGIN KEBA_MQTT_PASSWORD
-elif bashio::services.available 'mqtt'; then
+else
+  # After a power cut this add-on can start before the broker's.
+  waited=0
+  until bashio::services.available 'mqtt'; do
+    if [ $((waited % 60)) -eq 0 ]; then
+      bashio::log.warning "mqtt_server is empty and Home Assistant offers no MQTT service yet; waiting for it. For a broker of your own set mqtt_server."
+    fi
+    waited=$((waited + 5))
+    sleep 5
+  done
   bashio::log.info "mqtt_server empty; using the Home Assistant MQTT service."
   KEBA_MQTT_SERVER="$(bashio::services 'mqtt' 'host')"
   KEBA_MQTT_PORT="$(bashio::services 'mqtt' 'port')"
   KEBA_MQTT_LOGIN="$(bashio::services 'mqtt' 'username')"
   KEBA_MQTT_PASSWORD="$(bashio::services 'mqtt' 'password')"
   export KEBA_MQTT_SERVER KEBA_MQTT_PORT KEBA_MQTT_LOGIN KEBA_MQTT_PASSWORD
-else
-  bashio::log.warning "mqtt_server empty and no MQTT service offered; falling back to core-mosquitto:1883."
-  export KEBA_MQTT_SERVER="core-mosquitto"
-  export KEBA_MQTT_PORT="1883"
 fi
 
 # --- MQTT TLS ---
