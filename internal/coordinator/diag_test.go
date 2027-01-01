@@ -293,8 +293,8 @@ func TestOnboardingProfileAndRecording(t *testing.T) {
 	// After the first polls, which the recording would count as changes.
 	eventually(t, "the first polls", func() bool {
 		_, now := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, string(keba.GroupNow), keba.KeyPower))
-		_, config := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, "config", "phase_switch_source"))
-		return now && config
+		_, source := f.broker.val(hass.StateTopic(f.cfg.MQTTTopic, testSerial, "config", "phase_switch_source"))
+		return now && source
 	})
 	id, err := f.store.StartRecording(context.Background(), diagreport.Begin{Subject: testSerial}, time.Minute,
 		func(ctx context.Context, rec *diagreport.Recorder) ([]diagreport.Attr, time.Duration, func(), error) {

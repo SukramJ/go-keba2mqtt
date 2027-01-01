@@ -551,15 +551,8 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 		c.log.Debug("coordinator.write_skipped_unchanged", slog.String("item", it.Key), slog.Int("raw", int(raw)))
 		return nil
 	}
-	if err := c.confirmWallbox(ctx); err != nil {
-		return err
-	}
-	// Without an answer the wallbox may have taken the value or not, so the
-	// item stays unsettled until a write is acknowledged.
-	c.mu.Lock()
-	mark := c.unsettle(it.Key)
-	c.mu.Unlock()
-	if err := c.deps.Device.WriteRegister(ctx, it.Write, raw); err != nil {
+	mark, err := c.writeConfirmed(ctx, it, raw)
+	if err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -576,6 +569,22 @@ func (c *Coordinator) writeItem(ctx context.Context, it *keba.Item, raw uint16, 
 	}
 	c.refresh(ctx, it)
 	return nil
+}
+
+// writeConfirmed writes to the wallbox that named the serial number on this
+// connection, and returns the item's mark.
+func (c *Coordinator) writeConfirmed(ctx context.Context, it *keba.Item, raw uint16) (uint64, error) {
+	c.linkMu.RLock()
+	defer c.linkMu.RUnlock()
+	if err := c.confirmWallbox(ctx); err != nil {
+		return 0, err
+	}
+	// Without an answer the wallbox may have taken the value or not, so the
+	// item stays unsettled until a write is acknowledged.
+	c.mu.Lock()
+	mark := c.unsettle(it.Key)
+	c.mu.Unlock()
+	return mark, c.deps.Device.WriteRegister(ctx, it.Write, raw)
 }
 
 // unsettle marks an item so that its next command is written, and returns the

@@ -233,6 +233,10 @@ type Coordinator struct {
 	// confirmed is set once the wallbox on this connection has named the
 	// serial number the topics are keyed on. Nothing is written before.
 	confirmed atomic.Bool
+	// linkMu is held for reading from the look at confirmed until the write is
+	// answered. No new connection is made meanwhile: a write that waits for its
+	// turn would otherwise go to whatever wallbox answers there.
+	linkMu sync.RWMutex
 	// linkGen counts the connections, so that what was read on an earlier
 	// one is not taken for the wallbox's state on this one.
 	linkGen atomic.Uint64
@@ -973,7 +977,9 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		}
 		if !c.deps.Device.IsConnected() {
 			c.answering.Store(false)
+			c.linkMu.Lock()
 			c.confirmed.Store(false)
+			c.linkMu.Unlock()
 			c.updateUpstream(ctx)
 			done := c.diag.attempts.Attempt(diag.Attempt{Step: diag.StepConnect, Quiet: true})
 			err := c.deps.Device.Connect(ctx)
