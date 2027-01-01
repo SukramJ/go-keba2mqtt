@@ -1,3 +1,55 @@
+# Version 1.3.0 (2027-01-01)
+
+## What's Changed
+
+### Changed
+- **The web page starts first**, before the broker and the wallbox. Without the
+  broker it shows the wallbox's values and says that the broker is missing; the
+  container's health check stays green then. A taken web port no longer ends the
+  bridge: it logs the error and tries again.
+- **`connected` is 2 and `online` is `true` only while the wallbox answers.** An
+  open connection counted, so a wallbox that hangs looked available.
+- **A stop that could not be written is made up for** once the wallbox answers
+  again, also one that arrives before the wallbox was first read. A later start
+  cancels it.
+- **Another wallbox at the same address ends the bridge with an error**, and the
+  next start serves it as its own device. It was published and commanded under
+  the serial number of the old one.
+- At a start the retained topics of switched-off options are cleared: the RFID
+  card last used (`RFID_ENABLE`) and the evcc group (`EVCC_ENABLE`).
+- The installer lays the new version out beside the running one and puts the old
+  one back when the new one does not start. It keeps the newest backup only.
+- While the wallbox or the broker is away the log holds one line for it, not one
+  per try and value.
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3, go-modbus v0.4.2.
+
+### Fixed
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
+- **The energy scale follows the wallbox's firmware.** One lost answer at the
+  start, or a firmware update while the bridge ran, could leave `total_energy`
+  and `session_energy` off by a factor of 10 until a restart.
+- After a reconnect every value is read at once, and a command is no longer
+  skipped because of what the wallbox reported before it restarted.
+- Home Assistant's birth message sends the discovery document again. It was left
+  out as unchanged, so a document somebody had cleared stayed away.
+- Values are polled and commands taken while the bridge waits for Home Assistant
+  (`HASS_BIRTH_GRACETIME`), and when the broker refuses a subscription.
+- A connection lost before the wallbox was first read is made again.
+- `connected` 0 is sent at a stop also right after a fault of the broker.
+- A diagnostic report in work when the bridge stops is kept.
+- A write from the web page that takes too long says that it is still under way.
+- More than 256 different unknown codes no longer cause a report at every poll.
+
+### Documentation
+- The Docker command restarts the container after a power cut
+  (`--restart unless-stopped`). With the one before, `--rm`, the container was
+  gone after a crash or the MQTT restart command. **Create your container anew if
+  you used it.** It also keeps its reports in a volume: the image now has a
+  `/data` the bridge may write to.
+
 # Version 1.2.0 (2026-12-30)
 
 ## What's Changed
