@@ -19,7 +19,8 @@
   card last used (`RFID_ENABLE`) and the evcc group (`EVCC_ENABLE`).
 - The installer lays the new version out beside the running one and puts the old
   one back when the new one does not start. It keeps the newest backup only.
-- While the wallbox is away the log holds one warning, not two every 5 seconds.
+- While the wallbox or the broker is away the log holds one line for it, not one
+  per try and value.
 
 ### Fixed
 - **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
@@ -44,7 +45,8 @@
 - The Docker command restarts the container after a power cut
   (`--restart unless-stopped`). With the one before, `--rm`, the container was
   gone after a crash or the MQTT restart command. **Create your container anew if
-  you used it.**
+  you used it.** It also keeps its reports in a volume: the image now has a
+  `/data` the bridge may write to.
 
 # Version 1.2.0 (2026-12-30)
 

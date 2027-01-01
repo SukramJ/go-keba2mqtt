@@ -96,6 +96,7 @@ or ignores options it does not know.
 
 ```bash
 docker run -d --restart unless-stopped --name keba2mqtt \
+  -v keba2mqtt-data:/data -e KEBA_DATA_DIR=/data \
   -e KEBA_MODBUS_IP=192.168.1.50 \
   -e KEBA_MQTT_SERVER=192.168.1.10 \
   -e KEBA_HASS_ENABLE=true \

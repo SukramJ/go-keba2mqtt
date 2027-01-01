@@ -210,7 +210,7 @@ func (c *Coordinator) publishValues(ctx context.Context, group string, values ma
 	for key, val := range values {
 		t := hass.StateTopic(c.deps.Cfg.MQTTTopic, id.serial, group, key)
 		if _, err := c.deps.StatePlane.PublishStatus(ctx, t, publisher.Observation{Value: val, At: now}); err != nil {
-			c.log.Warn("coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
+			c.log.Log(ctx, c.publishLevel(), "coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
 		}
 	}
 	if c.deps.Store != nil {

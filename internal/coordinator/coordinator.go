@@ -910,12 +910,12 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 	}
 	if c.deps.Instance != nil {
 		if err := c.deps.Instance.AnnounceInfo(ctx); err != nil {
-			c.log.Warn("coordinator.info_failed", slog.String("err", err.Error()))
+			c.log.Log(ctx, c.publishLevel(), "coordinator.info_failed", slog.String("err", err.Error()))
 		}
 	}
 	c.publishDeviceOnline(ctx, up)
 	if _, err := c.deps.StatePlane.Republish(ctx); err != nil {
-		c.log.Warn("coordinator.state_republish_failed", slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.state_republish_failed", slog.String("err", err.Error()))
 	}
 }
 
@@ -941,7 +941,7 @@ func (c *Coordinator) updateUpstream(ctx context.Context) {
 		level = discovery.ConnectedOperational
 	}
 	if _, err := c.ha().SetConnected(ctx, level); err != nil {
-		c.log.Warn("coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
 	}
 	c.publishDeviceOnline(ctx, up)
 }
@@ -953,7 +953,7 @@ func (c *Coordinator) publishDeviceOnline(ctx context.Context, up bool) {
 	}
 	t := hass.OnlineTopic(c.deps.Cfg.MQTTTopic, id.serial)
 	if _, err := c.deps.StatePlane.PublishStatus(ctx, t, publisher.Observation{Value: up, At: c.deps.Now()}); err != nil {
-		c.log.Warn("coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.publish_failed", slog.String("topic", t), slog.String("err", err.Error()))
 	}
 }
 
@@ -1022,4 +1022,14 @@ func (c *Coordinator) forgetReported() {
 	defer c.mu.Unlock()
 	clear(c.raw)
 	clear(c.written)
+}
+
+// publishLevel is the level a refused publish is logged at. While the broker
+// is away every one is refused; the connection's own log says so once, and a
+// reconnect sends them all.
+func (c *Coordinator) publishLevel() slog.Level {
+	if c.deps.BrokerConnected != nil && !c.deps.BrokerConnected() {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }

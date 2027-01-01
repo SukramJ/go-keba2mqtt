@@ -37,7 +37,8 @@ RUN go build -trimpath \
         -X github.com/SukramJ/go-keba2mqtt/internal/version.Version=${VERSION} \
         -X github.com/SukramJ/go-keba2mqtt/internal/version.Commit=${COMMIT} \
         -X github.com/SukramJ/go-keba2mqtt/internal/version.BuildDate=${BUILD_DATE}" \
-      -o /out/keba-util ./cmd/keba-util
+      -o /out/keba-util ./cmd/keba-util && \
+    mkdir /out/data
 
 # ---------- Stage 2: runtime ----------
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -51,6 +52,9 @@ COPY LICENSE THIRD-PARTY-NOTICES.md /app/
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v
 # ./my-config:/config:ro` Just Works.
+# /data is there for a volume: a new one takes over the directory's owner, so
+# the daemon can write to it. KEBA_DATA_DIR=/data makes the daemon use it.
+COPY --from=builder --chown=nonroot:nonroot /out/data /data
 VOLUME ["/config"]
 ENV XDG_CONFIG_HOME=/config
 

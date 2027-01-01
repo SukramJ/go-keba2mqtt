@@ -130,6 +130,7 @@ uses a real broker, loads what an older release left, or runs for hours.
 | A stop that is owed is kept in memory only; other commands are dropped after three attempts | `README.md` |
 | A renewed CA file needs a restart | `README.md` |
 | A power cut between the two renames of the installer leaves the program only in its backup; running the installer again repairs it | here |
+| `/api/health` stays 200 while the polling hangs: the page's group table shows it | here |
 | The evcc values have no time limit: they are published on a change only, so one would expire while nothing is wrong | here |
 
 ## Slices
